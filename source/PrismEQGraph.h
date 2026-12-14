@@ -86,7 +86,7 @@ public:
         auto& capture = processor.spectrumCapture();
         const bool showing = isShowing();
         // Recover even if the host steals the mouse capture during a hold.
-        if (!showing || !juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown()) processor.clearHeldPerformanceControls();
+        if (!killHeader.isShowing() || !juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown()) processor.clearHeldPerformanceControls();
         if (spectrumFrozen && frozenRate != processor.getEqSampleRate()) spectrumFrozen=false;
         const bool analyse = showing && !spectrumFrozen && (processor.graphDisplay() & (PrismAudioProcessor::spectrumIn | PrismAudioProcessor::spectrumOut)) != 0;
         capture.setEnabled(analyse);
@@ -96,6 +96,7 @@ public:
         spectrumWasShowing=analyse;
         if (spectrumAnalysis.tick(capture,processor.getEqSampleRate())) repaint();
     }
+    void refreshKillHeader() { (void) refreshKills(); }
     void refresh()
     {
         const auto display = processor.graphDisplay();
@@ -199,7 +200,7 @@ public:
     }
     void visibilityChanged() override
     {
-        if (!isShowing()) processor.clearHeldPerformanceControls();
+        if (!isShowing() && !killHeader.isShowing()) processor.clearHeldPerformanceControls();
     }
     void resized() override
     {
@@ -718,7 +719,7 @@ private:
         m.addItem(1,"Unassign",current != 0,current == 0);
         for (int i=0;i<prismEq::pointCount;++i)
             if (read(points[static_cast<size_t>(i)].created) >= 0.5f)
-                m.addItem(i+2,"Point " + juce::String(i+1) + " - " + (snapshots[static_cast<size_t>(i)].type==prismEq::FilterType::kill?juce::String("Kill range"):juce::String(read(points[static_cast<size_t>(i)].frequency),1) + " Hz"),true,current==i+1);
+                m.addItem(i+2,"Point " + juce::String(i+1) + " - " + (prismEq::filterType(juce::roundToInt(read(points[static_cast<size_t>(i)].type)))==prismEq::FilterType::kill?juce::String("Kill range"):juce::String(read(points[static_cast<size_t>(i)].frequency),1) + " Hz"),true,current==i+1);
         juce::Component::SafePointer<PrismEQGraph> safe(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&kills[static_cast<size_t>(slot)].button),[safe,slot](int result)
         { if (safe != nullptr && result > 0) safe->assignKill(slot,result-1); });

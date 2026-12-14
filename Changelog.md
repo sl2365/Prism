@@ -1,3 +1,7 @@
+## v1.23.2 — User guide, visible Kill controls and INIT preset
+
+- Rewrite README as a task-based user guide with navigation, short sections, reference tables and explanatory diagrams. Keep development history in Changelog.md. Keep all seven Kill switches, the Kill M/T LED and INV visible and functional in the preset browser, including live state refresh and momentary release recovery. Generate `Presets/Default/INIT.prismpreset` from current constructor defaults if absent; preserve user files, existing Kill EQ presets, parameter IDs, DSP and schema 17. Windows build and host checks pending. Resources excluded.
+
 ## v1.23.1 — Matching Kill mode LED
 
 - Share the INV mode LED renderer with the global Kill M/T control: centred 14 px LED with M/T inside, unlit/lit respectively. Preserve all header bounds, modes, processing and schema 17. Static renderer, geometry and archive comparison checks passed; Windows build and host visuals pending. Resources excluded.

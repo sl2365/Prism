@@ -15,20 +15,15 @@
 
 # Introduction
 
-**Prism** is a Windows x64 VST3 creative EQ by Dead Channel Audio. It combines an interactive parametric EQ with independent, colour-coded points, three independent 32-step parameter sequencers and the shared portable preset and sequence browser, MIDI Learn and theme controls.
+**Prism** is a Windows x64 VST3 creative EQ by Dead Channel Audio. It combines precise equalisation with rhythmic modulation, frequency-band Kill switches and performance controls.
+
+- **16 EQ points** with nine filter types, individual channel modes and band monitoring.
+- **Seven Kill switches** with full-spectrum Kill presets and an independent Invert control.
+- **Three sequencers** with 32 steps and 16 targets each, plus an independent rhythmic Gate.
+- **Dynamic EQ, transient/sustain processing, spectrum analysis and automatic gain compensation.**
+- **MIDI Learn, portable presets, user sequences and customisable themes.**
 
 Credits: Many thanks to Artvera for the logo.
-
-Keep your existing `Resources` folder. Replace the placeholder artwork with the final Artvera artwork for Prism, then rebuild.
-
-
-### Current three-sequencer standard
-
-- Three independently enabled, simultaneous 32-step modulation banks, each with 16 target slots and separate clock, pattern and parameter IDs. SEQ 1/2/3 radio buttons are stacked vertically, use 10.5 px bold knob-header captions and select editing only. Each has an independent, unlabelled 8 px green power LED immediately to its left, accessible regardless of the edited bank. The header SEQ LED remains the master enable. Init: master and bank 1 on, banks 2/3 off; each bank displays and uses Sine.
-- A single shared gate pattern, mode, short/long lengths and nudge controls use SEQ 1 timing. Gate Mode alone enables or bypasses Gate processing, independently of the master SEQ LED and every bank LED. SEQ 1 supplies RATE, HOST SYNC, DIRECTION and START/END timing even when its modulation is disabled. In SEQ 1, RATE, HOST SYNC, START, range link, END and DIRECTION remain lit and editable when either SEQ 1 modulation (master and bank enabled) or Gate is active; dim and disable them when both are off. SEQ 2/3 timing follows only their own modulation power. Run its clock only when either SEQ 1 modulation or Gate needs it, without calculating inactive modulation targets. Gate has its own active-step display; SEQ 1 and Gate markers use the same final-sample clock position and a single atomic display snapshot. Other banks retain independent timing. Block-rate modulation and sample-level gating audio calculations remain unchanged. Preserve the selected timing direction, including MIDI-triggered ONCE and its end-of-cycle release. User sequence files loaded in any bank can replace the shared gate pattern if they contain gate data.
-- Every target row has matching 16 px Depth (left) and Phase (right) dials; phase is 0–360 degrees, default 0, with standard gestures, MIDI Learn and automation. Each assigned destination has exactly one owning target slot across all three banks, including disabled targets and banks. Drag to another bank to request a confirmed Move or Keep; moving retains Depth, Phase and enabled state, a same-bank drop is a no-op, and a full destination leaves the original assignment unchanged. Randomisation only uses destinations not owned by another bank, without duplicates. Preset and DAW state loading reject duplicate or invalid target assignments before replacing state. Structural target-choice IDs are saved but not host-automatable or MIDI-learnable; Depth, Phase and enabled controls retain automation and MIDI Learn. The realtime frame producer enforces one owner and never sums multiple banks for one destination. Bank-control modulation uses previous-block samples.
-- Preserve 554 px step grid, 138 px TARGETS, 6 px gap, 57 px captions. Upper modulation controls shifted 36 px left from the three-bank layout (92 px right of the original single-bank layout); their dimensions and relative spacing are unchanged. Gate knobs and mode radios stay fixed. Bank power LEDs use a 1 px downward optical correction. Dim the selected modulation grid to 48% when its bank or master is off; dim the shared Gate row, GATE caption, nudge arrows, SHORT/LONG knobs and labels to 48% only when Gate Mode is OFF. Keep all Gate controls and the shared grid editable, and keep the Gate Mode radios fully visible. All dimmed sequencer headings and values use one opaque text shade (48% of the theme text colour blended into the sequencer panel background); no stacked JUCE disabled alpha or extra darkening. Dim the remaining modulation controls when the master or selected bank is off, and keep the shared Gate controls editable. ATT and REL are visible captions only; Attack and Release help stays unchanged.
-- Global theme roles Sequencer 1 (#65CBB9), Sequencer 2 (#8D9DE0), Sequencer 3 (#DB82AF). Gate cells, SHORT/LONG indicators, GATE arrows and Gate Mode selection use the live Sequencer 1 colour, in every bank; there is no separate Gate colour swatch. Use the Theme Editor and Set as Default for future instances. No preset HSL parameters, HSL lock or colour MIDI mapping. Depth and Phase arcs use the shared theme-bar accent. This supersedes earlier single-bank and HSL instructions. Strict current schema only; no migration of older development presets, state or theme files.
 
 ## Requirements
 
@@ -38,120 +33,691 @@ Keep your existing `Resources` folder. Replace the placeholder artwork with the 
 
 ## Usage
 
-### Interface
+### Contents
 
-The 926 × 326 collapsed and 926 × 580 expanded layouts provide a taller EQ plot. Compact dropdowns reserve 18 px for the yellow/theme-coloured arrow, leaving more text space. EQ boost can reach 36 dB per gain-capable point; overlapping boosts may exceed safe output levels, so use OUT and monitor signal levels.
+| Section | What you can do |
+| --- | --- |
+| [Quick start](#quick-start) | Start shaping your sound |
+| [Signal flow](#signal-flow) | Understand the audio path |
+| [EQ and graph](#eq-and-graph) | Create, edit and monitor filters |
+| [Kill switches and Invert](#kill-switches-and-invert) | Perform rhythmic frequency cuts |
+| [Kill filter and presets](#kill-filter-and-presets) | Reject complete frequency ranges |
+| [Dynamic and transient EQ](#dynamic-and-transient-eq) | Shape the response to the input signal |
+| [Sequencers](#sequencers) | Animate parameters and create patterns |
+| [Gate](#gate) | Create rhythmic audio gating |
+| [MIDI Learn](#midi-learn) | Control Prism from hardware |
+| [Presets and portable data](#presets-and-portable-data) | Save and organise your sounds |
+| [Appearance and zoom](#appearance-and-zoom) | Personalise the interface |
+| [Build](#build) · [Testing](#testing) | Compile and check the plugin |
 
+### Quick start
 
-- **Logo:** click the visible logo artwork to open the compact GUI Zoom menu and choose a zoom from 75% to 300%, in 25% increments. The window can also be resized using its corner. The menu header displays the current zoom even between the listed steps, and a tick marks an exact listed match. The current zoom is saved in the DAW instance, not an effect preset. Choose Set as Default to set the zoom for new instances.
-- **EQ:** up to 16 independent numbered EQ filters. Click a point to open its floating controls: FREQ, GAIN, Q, an 8 px point enable LED inside an 18 px square button, a grey X to close the popup, a separate red bin at the bottom right to delete the point, and a K button beneath the LED to assign a Kill switch. Select the filter type from the header dropdown; Low Cut and High Cut also display a slope dropdown (6, 12, 24, 36 or 48 dB/octave). Choose Stereo, Left, Right, Mid or Side independently for each point using the lower-left channel button (ST/L/R/M/S), which opens a menu. Mid processes the shared L+R component; Side processes the L-R difference. In mono, Stereo/Left/Right/Mid process the mono signal and Side is inactive. Click the X or outside to close the panel without deleting the point. The popup opens just above the keyboard. Drag its POINT title to move it anywhere within the entire EQ panel, including over the keyboard and graph margins. While the same popup stays open, its manual position is retained when dragging the point; selecting a different point or closing the popup restores automatic bottom placement. Dragging a graph point temporarily hides the panel; knob edits keep the panel stationary. Rotary input is limited to the painted knob ring (including its stroke); numeric readouts remain independently editable. The point knobs use the point colour, accept typed values, support Shift fine adjustment, middle-click factory reset and double-click saved-state reset (factory fallback). MIDI Learn can assign the point knobs, the boxed point power LED and the type/slope dropdowns and channel button; explicit point deletion clears that point’s MIDI and sequencer assignments. Drag the :: FREQ, :: GAIN, :: Q or (Tilt only) :: TILT heading into the sequencer TARGETS panel to modulate that independent point. The knobs and numbered graph handles retain the editable base values, while the EQ response curves and embedded 30 px equal-tempered piano keyboard follow the block-rate modulated targets, even during graph editing. A coloured line and small non-interactive endpoint show the current sequenced X/Y displacement from the base handle; Q modulation changes the response shape without moving the handle. Every created point highlights its nearest note in its own colour, with a stronger selected highlight and dimmed bypassed highlights. Multiple points sharing a note split the highlight. Double-click empty graph space to add a point. Left-drag for frequency (20 Hz–20 kHz, logarithmic) and gain (-36 to 36 dB, where applicable); wheel over a point adjusts Q (0.1–20, except first-order cuts without Kill), or width for a Kill range. Gain-independent filters are positioned on the 0 dB graph line; their saved gain is retained but the gain knob is disabled. Hold Shift before dragging or scrolling for finer movement. Middle-click to bypass/enable that point; double-click a point to reset its gain to 0 dB. Right-click a point to bypass/enable, reset gain, assign it to a Kill switch, solo it or toggle Snap to Note. The bottom information strip shows the point values. The individual curves and combined curve show the target wet EQ response before MIX/OUT and gating; with channel-specific filters, labelled L/R and/or M/S traces show total stereo output power for each corresponding unit input, accounting for phase and cascade order. The combined response is clipped to the displayed ±36 dB range. At low host sample rates the unavailable high-frequency region is shaded, and the DSP clamps frequency below Nyquist.
-- **Multi-point editing:** Ctrl-click points to add/remove them from the selection. All selected points show an outer ring and stronger keyboard highlights. Drag any selected point to move the group together in log-frequency and (for gain-capable filters) gain; group movement stops at shared limits to preserve relative spacing. Shift retains fine adjustment. Wheel over a selected point with Q available to adjust Q of all applicable selected points proportionally. Snap to Note snaps the primary dragged point where group limits allow, keeping the group spacing. The popup edits the primary point only. Click an unselected point to select it alone or click empty space/close the popup to clear selection. Double-click gain reset, middle-click bypass and deletion affect only the individual point. Delete points using the popup bin, not the right-click menu.
-- **Band solo:** click the headphones button beneath the popup close button (or choose Solo band in the point menu). A temporary unity-peak band-pass audition follows the selected point's effective FREQ, Q and channel mode, including sequencer modulation, independent of its gain, type, Kill or bypass. In Left/Right modes only the corresponding channel is heard; Mid/Side isolate their components (Side is silent in mono). The normal EQ continues processing in parallel, and the audition crossfades in/out over 20 ms without overwriting any point settings. MIX, OUT, gating and plugin bypass still operate; use fully wet MIX for isolated audition. The EQ graph retains the normal target curves and shows a SOLO P# indicator, plus a translucent overlay in the auditioned point’s colour. The overlay follows the band-pass response on the EQ gain scale, with unity at its centre and attenuation towards the edges; it follows effective FREQ and Q, including modulation. The spectrum shows actual output. Kill points audition LOW–HIGH directly using an elliptic passband with the selected Soft/Sharp/Max slope, including DC/Nyquist endpoint extensions; the overlay shows this actual response. All point auditions override the entire EQ and Kill chain (including full-range mute), regardless of Kill switch or point bypass state. Steep filters can ring and take time to settle. Click headphones again, select another point, dismiss the popup, hide/close the editor or load a preset/project to exit solo. Solo is temporary and is not saved or automatable.
-- **Snap to Note:** right-click empty graph space or a point and tick Snap to Note. A SNAP indicator appears above the graph. New points and horizontal graph drags snap to the nearest equal-tempered note (A4 = 440 Hz), within the available frequency range. Vertical-only dragging does not retune an existing point. Knob edits, host automation, MIDI Learn and sequencer modulation remain continuous. The setting is off by default and retained for the live plugin instance, including editor reopening; it is not saved in presets or DAW project state.
-- **Filter types:** Bell; Low Shelf and High Shelf; Low Cut (high-pass) and High Cut (low-pass); Notch; unity-peak Band Pass; Tilt (opposing boost/cut regions, with GAIN defining the original end-to-end difference); and Kill (dedicated range rejection). Cut slopes are 6/12/24/36/48 dB/octave. The 6 dB/octave cut is first order and has no resonance control; Q is still available when Kill overrides it. At Q 0.70710678 the higher-order cuts are Butterworth cascades. Adjusting Q changes one section's damping rather than multiplying resonant boosts across all sections. Type and slope are saved and host-automatable. Changing type retains the other stored point settings; new points start as Bell with a 12 dB/octave slope setting. The graph and audio share the same transfer-function design, while audio uses 20 ms smoothed transitions. The original Bell processing is preserved; new filter shapes use a topology-preserving state-variable realization to reduce modulation transients.
-- **Tilt orientation:** selecting Tilt adds a fourth `:: TILT` knob and widens only this popup to 295 px. GAIN remains independent. TILT ranges from -100% to 100%, with 100% the original opposing-shelf sound, -100% its reversed orientation and intermediate values moving the two opposite-gain regions across one another. Their individual shelf gains are not scaled by TILT. Their overlapping responses naturally cancel at the midpoint; this is a flat combined response, not a reduction of the stored GAIN. Q shapes the transitions; FREQ sets the central pivot. The orientation is saved, host-automatable, MIDI Learn compatible and sequenceable. Kill temporarily overrides the shape. The graph and audio use the same four-section design for intermediate orientations and the original two-section design at 100%.
-- **KILL:** seven compact assignable frequency rejection switches in the top bar, to the right of the logo, spaced 5 px apart. Click K in the point popup or right-click a point and choose Assign to Kill switch, or right-click a switch (left-click an empty switch also opens its assignment menu). Each switch shows the assigned point number in that point’s colour; red indicates active Kill. Click on mouse-down. The 14 px M/T LED immediately left of Kill 1 matches the INV mode LED, with the letter inside and vertically centred on the Kill buttons. It switches all seven between Momentary (M, unlit: hold to reject, release to restore) and Toggle (T, lit: press to latch, press again to release, the default). Entering M clears existing latched Kill states. Manual holds are temporary, do not write the saved or automatable Kill parameter, and are cleared on release, editor hide/close or state load; MIDI Learn, automation and sequencer continue using the original binary parameters and modulation rules. The M/T preference is saved in DAW instance state only. For the original eight filter types, Kill temporarily replaces the point’s filter with a deep second-order notch at its effective frequency and Q, even when the stored gain is zero. Turning Kill off restores the original filter type and slope, without changing its gain, frequency or Q. Lower Q gives wider rejection; a notch is not a brick-wall removal of all frequencies in a band. Point bypass takes precedence. Multiple switches assigned to the same point act as an OR, without cascading duplicate filters. Deleting a point clears its switch assignments and turns those switches off. Switch-specific MIDI/sequence routing remains attached to the switch itself, so it can be reused. The graph displays the effective notch response, while the point and controls retain the normal gain. Switch state and point assignment are saved and host-automatable. Drag the :: at the upper left of a Kill switch into a sequencer target slot, or MIDI Learn the switch. For binary modulation, 50% of full directional movement (after target depth) changes the switch; neutral or smaller movement retains its base state. Unipolar + turns on from a base off, Unipolar - turns off from a base on, and Bipolar can override in either direction. Disabling the sequencer restores the base switch state. EQ transitions use the existing 20 ms ramps.
-- **INV:** The compact 46 × 26 header button reverses the effective states of all assigned Kill switches after sequencer modulation, without changing their original settings or patterns. Its embedded M/T LED is independent of the seven Kill buttons' mode: M (unlit, default) holds inversion only while pressed; T (lit) latches until the next press. Click the LED to change mode; click the INV body to perform. The :: handle assigns INV to a sequencer. INV and its mode are saved, automatable and MIDI Learn compatible (MIDI CC sets the parameter directly, as for the existing Kill controls). The graph and Kill colours reflect the inverted result. Entering M via the LED clears latched inversion. Temporary mouse holds clear on release, editor hide/close and state load. Unassigned switches remain unaffected; point bypass and monitoring retain precedence. State schema 17 rejects older development presets; to regenerate the five factory Kill EQ presets, move the old files out of the Presets folder before launch (do not discard custom presets).
-- **Kill filter type:** select Kill in any point's filter-type dropdown to expose LOW, HIGH and the Soft/Sharp/Max slope selector. LOW at 20 Hz extends to DC; HIGH at 20 kHz extends to Nyquist. The two endpoints are ordered internally if crossed. Drag the numbered handle horizontally to move both boundaries together. Scroll up over a Kill point to narrow its range, down to widen; Shift gives one-fifth movement. The two boundaries move symmetrically around the geometric centre, stopping at the frequency limits. LOW and HIGH still adjust either boundary independently; the coloured region and boundary lines remain visible even when the assigned switch is off. A point assigned to one or more switches is transparent until any assigned switch is active. An unassigned Kill point rejects its range whenever the point is enabled. Point bypass always takes precedence. Existing normal filter types keep their notch override. The new range filter uses double-precision elliptic IIR sections (10/12/16-order low/high-pass prototypes, doubled for interior band-stop designs), with nominal 112 dB stopband attenuation and approximately 0.1 dB passband ripple per filter. All three slope choices aim at the same stopband rejection; Max has the narrowest transition region and the longest settling/ringing. Real causal filters cannot instantly remove arbitrary transient energy or have infinitely sharp boundaries; the graph depicts the steady-state response, clipped to the existing gain scale. There is no added reported plugin latency. A union of active Stereo (or effective mono) Kill ranges covering DC–Nyquist reaches exact wet silence after the 20 ms mute ramp. Releasing all assigned switches restores the unfiltered wet signal after the ramp. Stereo/Left/Right/Mid/Side modes are supported; range Kill runs after ordinary EQ. LOW, HIGH and slope are saved, host-automatable and MIDI Learn compatible. The existing seven Kill switches remain sequenceable; direct sequencing of the range boundaries, dynamics and signal-part weighting are not supported for this type. Ordinary point settings are retained when switching types.
-- **Full-spectrum Kill presets:** first launch creates `Prism_Data/Presets/Kill EQ/3-Band Kill.prismpreset` through `7-Band Kill.prismpreset` if absent, without overwriting existing files. Select the **Kill EQ** folder in the preset browser, not the old Kill folder. The first N numbered points use editable logarithmically spaced ranges (Max slope); the first N switches are assigned to matching point IDs, all switches start off, and remaining buttons are unassigned. With MIX fully wet and internal/host bypass off, engage all N switches for complete wet silence. Earlier development presets/states (including the old crossover presets in Kill) are schema 15 and incompatible; the old files are left untouched. No hidden crossover assignments remain.
-- **Graph display:** right-click empty graph space or a point and open Graph display. Independently toggle the keyboard, input/output spectra, individual/combined curves, frequency/gain grid lines, point numbers and solo region overlay. Whenever modulation displaces a point, a single straight coloured line connects its fixed editable handle to its effective frequency and gain (sequencer and Dynamic EQ combined), with a small non-interactive endpoint. This essential editing guide is always visible during displacement, independent of graph display preferences. Q-only modulation changes the response width without displacing the handle. The numbered handles and axes remain usable even when other elements are hidden. Reset display options restores the default. These options are saved per instance in DAW project state, not effect presets, and never change the sound. Hiding both spectra disables capture and FFT work; with either visible, the existing analyser calculates both taps.
-- **Spectrum:** the subdued IN and coloured OUT traces show actual stereo input/output signal levels, including the final MIX, OUT, gate and bypass behaviour. The right-hand scale is dBFS, independent of the left-hand EQ gain scale. The analyser uses sample-rate-adaptive Hann-windowed FFTs (8192–32768 samples), stereo mean power without phase cancellation, fast peak response and a falling release. It updates at the existing 30 Hz editor cadence and sleeps when the graph is hidden or the editor is closed. Right-click the graph or a point and choose Freeze spectrum to hold the current IN/OUT traces (available after a valid spectrum has been captured). A FROZEN indicator appears and capture/FFT work stops. Toggle off to resume fresh analysis. EQ, sequencer and audio continue unaffected. Freeze is temporary editor state and clears when the editor is closed or the sample rate changes. If the host stops delivering audio while not frozen, the traces fade. The Theme Editor has independent EQ spectrum IN and EQ spectrum OUT swatches for each trace, fill and matching legend. The dBFS axis retains the ordinary control-label colour.
-- **MIX / OUT:** blend the dry and processed signals and adjust output level. The Mix Lock preserves the Mix setting when loading presets. Init MIX is fully wet (displayed 100%); OUT is 0 dB.
-- **THEME:** 0% artwork, 50% independently selected top/bottom gradient (charcoal by default), 100% effect-colour gradient, with continuous transitions. Both surrounds use one vertical gradient, independently clipped to keep the gap visible. The main colour bar always uses the exact rightmost (100% THEME) gradient top colour. It fades from transparent at 0% to fully opaque at 50%, then fades into the matching upper gradient at 100%. The artwork is fully opaque at 0% and fully transparent at 50%. Target depth dials use the same bar colour independently of its opacity.
-- **Theme Editor (gear):** opens a floating colour editor immediately to the left of the existing THEME knob. Drag its title strip anywhere on the desktop; it opens centred over the plugin and stays above it while editing. Select a component from the scrollable swatch list and use the colour picker. Type or paste a six-digit RGB hex code (with or without #) by clicking the full-width colour preview above the picker; complete valid values apply immediately, and incomplete or invalid text restores the current colour on Enter or focus loss. Right-click a swatch/name to Copy or Paste a colour. Reset colour / Reset all restore factory colours. Load lists shareable `.xml` themes recursively, using folder submenus. Save confirms and writes the associated theme directly (or opens Save As if none has been loaded or saved). Save As chooses a new destination, confirming any overwrite. The floating editor scales with the current GUI zoom. Set as Default saves the component palette for new instances. A loaded or edited palette stays with its live instance when the GUI closes, but is not part of DAW or effect-preset state. The artwork blend THEME knob and sequencer HUE/SAT/LUM remain independent. The current theme format requires all 42 component colours. Use only the current XML theme format and `.xml` extension. Older development theme files (40 roles) are rejected; reapply desired colours and save the current 42-role palette. Centre gradient top and Centre gradient bottom set the exact endpoints at 50% THEME. Right gradient top / colour bar and Right gradient bottom set the exact endpoints at 100% THEME. The former also sets the colour bar and sequencer target depth dial rings and arcs. Effect accent / popup borders remains a separate colour role for popup borders. The main and sequencer inset panel backgrounds have separate swatches.
-- **Power:** enable or bypass processing.
-- **Parameter resets:** middle-click an applicable knob or slider to restore its factory Init value; left-double-click restores the current saved preset value (Init if unavailable). This includes sequencer target depth and phase dials. THEME is a GUI-only control and both gestures restore its 50% default.
-- **Preset browser:** browse folders, favourites, save, copy/paste, and step through presets. SAVE and SAVE AS ask for confirmation before replacing an existing preset. Choose Overwrite to replace it or Cancel (Escape) to leave it unchanged. New preset files save without confirmation. Right-click a preset in the list (including Favourites) and choose Delete to move it to the Recycle Bin after confirmation. Cancel or Escape leaves the preset unchanged. Deleting the loaded preset keeps the current sound but clears its file association.
-- **Randomise:** randomise existing point frequency, gain and Q, plus a safe output trim without changing the sequencer or MIX.
-- **SEQ:** show or hide the sequencer without changing its zoom or settings.
+1. Load Prism in a VST3 host and route audio through it. With no EQ points, the default settings pass audio unchanged.
+2. Double-click empty space on the EQ graph to create a point. Drag it horizontally for frequency and vertically for gain.
+3. Click the point to select a filter type, adjust its controls or use the headphones button to audition its band.
+4. For performance EQ, load a preset from **Kill EQ** and try the numbered Kill switches.
+5. Click **SEQ** to reveal the sequencers. Drag an eligible `::` parameter heading into TARGETS, choose a waveform and adjust its depth.
 
-With default settings (no points, all gate steps Rest, unity output), the normal mono/stereo audio path is transparent. Bypassed bands and neutral-gain bell/shelf/tilt filters fade to identity and then stop processing. Cut, band-pass and notch filters remain active at zero gain.
+> **Tip:** Hover over a control to read its description or current value in the information strip. Use **OUT** to compensate for large EQ boosts and monitor your output level.
 
-### Dynamic EQ
+#### Common controls
 
-Right-click a Bell, Low Shelf, High Shelf or Tilt point and tick **Dynamic EQ**. Its normal 80 px high popup expands vertically to 138 px, keeping its width (234 px, or 295 px for Tilt) and knob diameter. Untick Dynamic EQ to return to static processing. Every point has independent settings:
+| Control | Function |
+| --- | --- |
+| Power LED | Enable or bypass Prism's processing |
+| MIX | -100% dry, 0% equal blend, 100% wet (default) |
+| OUT | Output trim; defaults to 0 dB |
+| Mix Lock | Preserve MIX when loading presets |
+| AGC | Automatically compensate for EQ level changes |
+| SEQ text | Show or hide the sequencer panel |
+| SEQ LED | Master power for the three modulation sequencers, not Gate |
+| Randomise | Randomise existing EQ point frequency, gain and Q, and OUT; leave MIX and sequencer unchanged |
 
-- **THRESH:** detector threshold, -80 to 0 dBFS (Init -24 dBFS).
-- **RANGE:** maximum signed dynamic gain change, -24 to 24 dB (Init -6 dB). Negative cuts and positive boosts above threshold; zero disables detector processing. One dB of excess detector level produces one dB of movement, capped by Range and the overall ±36 dB point gain limits.
-- **ATTACK:** detector rise time, 0.1–200 ms (Init 10 ms).
-- **RELEASE:** detector fall time, 5–2000 ms (Init 150 ms).
+#### Editing gestures
 
-The detector uses a frequency- and Q-tuned band-pass of the plugin input before EQ/gating, with the selected channel mode; Stereo links channels using the larger detected amplitude. The existing smoothed EQ filter follows the detector's gain target, so the displayed attack/release values describe the detector rather than an instantaneous output gain transition. The response curves follow the current dynamic target; a coloured guide marks it relative to the original point, which remains draggable. Kill and point bypass take precedence. Non-gain filter types do not run dynamics; settings are retained if switching back. FREQ/GAIN/Q sequencer assignments continue to work. New dynamics controls are saved and host-automatable, with MIDI Learn for the four visible knobs; they are not additional sequencer targets in this stage. Right-click a dynamic point and choose **Dynamic EQ detector → Internal input / External sidechain**. Internal is the default. Route audio to Prism’s optional mono/stereo Sidechain input in your host. External detection uses that signal only, with the same frequency, Q and channel-mode detector; it never mixes the sidechain into the output. A mono sidechain is duplicated for detection (Side mode therefore detects silence). If the bus is disabled or silent, the dynamic gain returns toward neutral rather than falling back to the main input. The source is saved and host-automatable for each point. The analyser and band solo still use the main signal. All points default to static processing. The new parameter schema rejects earlier development states and presets.
+| Gesture | Result |
+| --- | --- |
+| Drag knob or scroll | Adjust its value |
+| Shift + drag/scroll | Five-times finer adjustment, where supported |
+| Middle-click knob | Restore factory Init value |
+| Double-click knob | Restore saved preset value, or Init if unavailable |
+| Scroll dropdown | Step through its available choices |
 
-### Transient and sustain EQ
+Hold Shift **before** starting a drag. Discrete controls keep their minimum legal increment. Rotary input is limited to the visible ring; point-control numeric readouts can be edited separately. THEME resets to 50% with either reset gesture.
 
-Right-click any point and choose **Signal part → All / Transient / Sustain**. All is ordinary EQ. Transient weights that point’s filter correction toward rising attacks; Sustain weights it toward the remaining signal. A causal pre-EQ input detector follows the point’s frequency (and Q, bounded for detector stability) and channel mode. Fast and slow envelopes estimate attack activity; the two modes use complementary smooth weights. This is adaptive EQ, not exact source separation or look-ahead processing. The detector always listens to the main input, even if Dynamic EQ uses external sidechain. The mode works with the original eight filter types, independently of Dynamic EQ and sequencer settings. Kill overrides the weighting smoothly; point bypass still takes precedence. The graph shows the approximate current weighted wet response (1% display resolution); numbered point handles remain static. The choice is saved and automatable. The original filter path is unchanged in All mode, and unused detectors sleep. No extra popup knobs or latency are introduced.
+### Signal flow
 
-### Automatic gain compensation
+```mermaid
+flowchart TD
+    A[Audio input] --> B[Gate: INPUT]
+    B --> C[Ordinary EQ points]
+    C --> D[Automatic gain compensation]
+    D --> E[Kill range filters and full-range mute]
+    E --> F[Band monitoring crossfade]
+    B -. Audition source .-> F
+    F --> G[Gate: EFFECT]
+    G --> H[MIX]
+    A -->|Dry signal| H
+    H --> I[OUT]
+    I --> J[Gate: OUTPUT]
+    J --> K[Plugin bypass]
+    A -->|Bypass signal| K
+    K --> L[Audio output]
+```
 
-Click **AGC** beneath the OUT value to gradually match the wet EQ signal's RMS level to its input. MIX, OUT and Mix Lock use the exact Template positions. The button is off by default; its live correction in dB appears directly below AGC when enabled. The compensation is stereo-linked, bounded to -12 to 12 dB, and uses 100 ms measurement windows, approximately 400 ms power averaging and 750 ms gain smoothing. It applies to the wet EQ before MIX and OUT (and before the solo crossfade and effect/output gates). It does not change any point settings or the displayed EQ response. The OUT knob remains an independent trim. Kill and solo hold the last correction while active; input gating pauses measurement during attenuated samples. Very quiet input or almost completely rejected output holds the correction rather than chasing silence. Disabling AGC or removing all active filters returns the correction smoothly to unity over 20 ms. Internal/native bypass and state resets do not retain learned levels. AGC works without an open GUI, is saved in presets and DAW state, supports automation and MIDI Learn, and is not a sequencer target. It is RMS matching, not a perceptual loudness meter or limiter; extreme boosts may still clip. The new schema requires current-version presets and host states.
+*Only the selected Gate position is active. Monitoring replaces the normal EQ/Kill wet path when engaged. MIX, OUT, gating and bypass still apply.*
 
-### Sequencer and Gate
+The sequencers modulate assigned parameters rather than processing audio directly. Dynamic and transient detectors analyse the input; Dynamic EQ can optionally use an external sidechain. The spectrum analyser shows the actual input and final output.
 
-The complete sequencer supports:
+### EQ and graph
 
-- 32 steps and 16 drag-and-drop target slots, with individual enable, depth and phase.
-- Host Sync or MIDI triggering; Bounce, Forward, Once, Played, Random and Reverse directions.
-- Unipolar +, Bipolar and Unipolar - movement; Start/End, linked range, Attack, Release, Depth and Offset.
-- Generated waveforms, saved user sequences, colour adjustments and animated controls. Scroll WAVEFORM or USER to step through adjacent shapes or saved sequences. All dropdowns use the shared stepped wheel handler. The current choice remains selected; choose another item before reapplying the previous choice.
-- Off, Short, Long and Rest gate states, independent gate lengths, nudging and randomisation.
-- Gate routing: Input, Effect, Output or Off.
+#### Working with points
 
-Drag an eligible parameter label to a target slot to assign it. Each assigned target has two matching dials: **left = Depth, right = Phase**. Depth sets the modulation amount; Phase shifts the target independently through the selected playback cycle (0–360 degrees in 1-degree increments; 0 and 360 are equivalent). Hover or adjust either dial to read its value in the information strip. Drag or scroll normally; Shift provides fine adjustment, middle-click restores Init, and double-click restores the saved value. Phase defaults to 0, is host-automatable, supports MIDI Learn, and is saved with target assignments in presets and DAW state. The separate user sequence files continue to store only the step/gate pattern, not target assignments. The step grid retains its original 554 px width.
+Prism supports up to 16 independent, numbered and colour-coded points.
 
-For oval EQ movement, select the single Sine waveform, Bipolar and Forward, with Start 1 and End 32. Assign a point's FREQ and GAIN to separate targets, set their right-hand phase dials to 0 and 90 degrees respectively, and adjust the two left-hand depth dials independently. Existing Attack/Release can smooth the stepped motion. The numbered point remains at its editable base position; the response and displacement line follow modulation. Phase refers to the complete playback cycle (including Bounce/Random cycle length), not to each individual oscillation of a multi-cycle waveform. Once offsets advance through the phrase and hold its final step if reached early; they never retrigger or extend it. The global gate pattern keeps its own original timing.
+| Graph gesture | Result |
+| --- | --- |
+| Double-click empty space | Add a point |
+| Click a point | Open its floating controls |
+| Drag horizontally | Change frequency (20 Hz–20 kHz) |
+| Drag vertically | Change gain (-36 to +36 dB, where applicable) |
+| Scroll over a point | Adjust Q, or width for a Kill point |
+| Shift + drag/scroll | Fine adjustment |
+| Middle-click a point | Bypass or enable that point |
+| Double-click a point | Reset its gain to 0 dB |
+| Ctrl-click | Add or remove a point from a multi-selection |
+| Right-click | Point or graph options |
 
-User sequences use the `.prismseq` extension; presets use `.prismpreset`.
+Frequency is logarithmic. Gain-independent filters sit on the 0 dB line and retain their stored gain even though the gain knob is disabled. Q normally ranges from 0.1 to 20.
 
-### Portable data
+#### Floating point controls
 
-The running plugin creates its data directory beside its VST3 file or bundle. The name is derived from the compiled product name: `Prism_Data` for Prism. Settings, Presets, Sequences and Themes are separate subfolders. Component colour defaults are stored in `Settings/Theme.xml`; Load lists XML files recursively in `Themes`, with nested folder submenus. If the portable Settings folder cannot be created or is not writable, component themes use `%APPDATA%/Dead Channel Audio/Prism_Data/Settings` (and its sibling Themes folder) only as a fallback. The existing storage policy for other settings is unchanged. The build does not create the data directory or install the plugin. Back up the data folder with the plugin.
+| Control | Function |
+| --- | --- |
+| Filter type | Select one of nine filter shapes |
+| FREQ | Centre, pivot or cutoff frequency |
+| GAIN | Boost or cut, where supported |
+| Q | Width, resonance or transition shape, depending on type |
+| Slope | Cut-filter steepness or Kill boundary sharpness |
+| Point LED | Enable or bypass the point |
+| K | Assign the point to a Kill switch |
+| Headphones | Temporarily monitor the selected band |
+| ST / L / R / M / S | Choose Stereo, Left, Right, Mid or Side |
+| X | Close the panel without changing the point |
+| Red bin | Delete the point and its point-specific assignments |
 
-### Development scope
+Drag the **POINT** title to reposition the floating panel anywhere inside the EQ area. Its position is retained while working with that point; closing it or selecting another point restores automatic placement. The panel temporarily hides during graph dragging, but stays stationary during knob edits.
 
-See `PROJECT_PLAN.md` for the approved feature roadmap. The current state schema is 17; earlier development presets and host states are not compatible. Point values are host parameters saved in presets and host state. The sequencer has 64 point-specific destinations (FREQ, GAIN, Q and TILT for each of 16 points) plus eight Kill destinations (including Invert), the 10 shared destinations and 12 additional bank-control destinations (94 choices total), with 16 target slots per sequencer. Graph visibility options are available; direct right-click sequencer assignment remains a future stage.
+The `::` headings for FREQ, GAIN, Q and TILT (where applicable) can be dragged into sequencer TARGETS. The point controls also support host automation and MIDI Learn, including filter type, slope and channel selection.
+
+#### Filter types
+
+| Type | Purpose |
+| --- | --- |
+| Bell | Boost or cut around a centre frequency |
+| Low Shelf | Boost or cut the lower frequencies |
+| High Shelf | Boost or cut the upper frequencies |
+| Low Cut | Remove frequencies below the cutoff (high-pass) |
+| High Cut | Remove frequencies above the cutoff (low-pass) |
+| Notch | Reject a narrow or wide area around FREQ |
+| Band Pass | Pass a band around FREQ at unity peak |
+| Tilt | Apply opposing boosts and cuts around a pivot |
+| Kill | Deeply reject the range between LOW and HIGH |
+
+**Cut filters:** select 6, 12, 24, 36 or 48 dB/octave. The first-order 6 dB/octave cut has no resonance adjustment unless Kill overrides it. Higher-order cuts use a Butterworth response at Q ≈ 0.7071; adjusting Q changes one section's damping rather than multiplying resonant peaks.
+
+**Tilt:** the additional TILT control ranges from -100% to 100%. At 100%, the original opposing-shelf shape is used; -100% reverses it. Intermediate settings move the two regions across one another, cancelling at the midpoint without changing the stored GAIN. FREQ sets the pivot, Q shapes the transitions and GAIN defines the end-to-end difference. TILT supports MIDI Learn, automation and sequencer assignment.
+
+New points start as Bell with a stored 12 dB/octave slope. Changing type retains other stored point settings. The graph and audio use matching filter designs with 20 ms smoothed transitions. Bypassed and neutral-gain bell/shelf/tilt paths fade to identity and then stop processing; cut, notch and band-pass filters remain active at zero gain.
+
+#### Channel modes
+
+| Mode | Processes |
+| --- | --- |
+| Stereo | Both channels |
+| Left / Right | The selected channel only |
+| Mid | Shared L+R component |
+| Side | Difference L−R component |
+
+In mono, Stereo, Left, Right and Mid process the mono signal; Side is inactive.
+
+#### Multi-point editing and note snapping
+
+Ctrl-click to select multiple points. An outer ring marks the selection. Drag any selected point to move the group together, preserving relative frequency spacing and stopping at shared limits. Gain changes apply to gain-capable points. Scrolling adjusts applicable selected points' Q proportionally, or Kill range widths.
+
+The popup edits the primary point only. Individual bypass, gain reset and deletion affect only that point. Click an unselected point to select it alone, or click empty space/close the popup to clear the selection.
+
+Enable **Snap to Note** from the graph context menu to snap new points and horizontal graph movement to equal-tempered notes (A4 = 440 Hz). Group dragging snaps the primary point when the group limits permit. Vertical-only dragging, knobs, automation, MIDI and modulation remain continuous. The setting is retained for the live instance, not saved in presets or projects.
+
+#### Band monitoring (Solo)
+
+Click the headphones button or choose **Solo band** in the point menu.
+
+- Ordinary points audition a unity-peak band-pass following effective FREQ, Q and channel mode, including modulation.
+- Kill points audition their LOW–HIGH range using the selected Soft, Sharp or Max slope.
+- Monitoring works regardless of the point's gain, bypass or Kill switch state, even when other Kill points mute the entire spectrum.
+- In Left/Right mode only that channel is heard; Mid/Side isolate the selected component.
+
+Use **MIX = 100%** for an isolated audition. The normal EQ keeps processing in parallel and monitoring crossfades in/out over 20 ms without altering any settings. The graph shows SOLO P# and a coloured audition response overlay; the spectrum shows the actual audio.
+
+Click headphones again, select another point, dismiss the popup, hide/close the editor or load a preset/project to stop monitoring. Solo is temporary and is not saved or automatable.
+
+#### Reading the graph
+
+The numbered handle represents a point's editable base position. A coloured line and endpoint show its current modulated position, while Q changes the response shape without moving the handle.
+
+```mermaid
+flowchart LR
+    A[Editable base point] -->|Sequencer or Dynamic EQ| B[Effective point response]
+    B --> C[Combined EQ curve]
+    B --> D[Piano note highlight]
+```
+
+The embedded piano keyboard highlights the nearest note for every point, using its colour. Selected points are brighter, bypassed points are dimmed, and points sharing a note split its highlight.
+
+- **Left scale:** EQ gain in dB, limited visually to ±36 dB. The response represents wet EQ before MIX, OUT and gating.
+- **Right scale:** actual spectrum level in dBFS, independent of EQ gain.
+- **L/R and M/S traces:** show channel-specific total stereo response, accounting for phase and cascade order.
+- **Shaded high-frequency region:** unavailable at the current sample rate; DSP clamps frequency below Nyquist.
+
+#### Graph display and spectrum
+
+Right-click the graph or a point and open **Graph display**. Toggle the keyboard, IN/OUT spectra, individual/combined response curves, frequency/gain grid, point numbers or solo overlay. The essential displacement guide remains visible when a point is modulated. Reset display options restores defaults.
+
+The subdued IN and coloured OUT spectra show actual stereo mean-power levels, without phase cancellation. Analysis uses sample-rate-adaptive Hann-windowed FFTs (8,192–32,768 samples) and updates at the editor's 30 Hz cadence.
+
+Choose **Freeze spectrum** after a valid trace has been captured to hold both traces for comparison. EQ and audio continue normally. Unfreeze to resume live analysis. Freeze clears on editor closure or sample-rate changes; unfrozen traces fade when audio stops.
+
+Display options are saved per DAW instance, not in sound presets. Hiding both spectra, freezing them or closing the editor stops unnecessary analyser work. If either trace is visible, both input and output taps are analysed.
+
+### Kill switches and Invert
+
+The seven numbered header switches are assignable to any EQ point. The assignment number uses its point colour; **red indicates active Kill**.
+
+Assign a point using **K** in its popup, the point's right-click menu, or the switch's assignment menu (right-click an assigned switch or click an empty one).
+
+#### Two ways to reject frequencies
+
+| Assigned point type | When Kill is active | When Kill is inactive |
+| --- | --- | --- |
+| Ordinary EQ filter | Deep second-order notch at effective FREQ and Q | Restores the original filter |
+| Dedicated Kill filter | Rejects the entire LOW–HIGH range | Transparent |
+
+A notch is not complete band removal: lower Q widens it. Use the dedicated Kill type for deep range rejection. Point bypass always takes precedence. Multiple switches assigned to one point act together as OR, rather than cascading duplicate filters.
+
+Deleting a point clears its switch assignments and turns those switches off. MIDI and sequencer mappings attached to the switches remain available for reuse.
+
+#### Momentary and Toggle modes
+
+The round M/T LED beside Kill 1 controls all seven Kill switches. INV has its own separate LED inside its button.
+
+| Mode | LED | Behaviour |
+| --- | --- | --- |
+| M — Momentary | Unlit | Hold to activate; release to restore |
+| T — Toggle | Lit | Press to latch; press again to release |
+
+The Kill group defaults to Toggle; INV defaults to Momentary. Click either LED to change its own mode. Switching to M clears existing latched states for that control. Mouse holds clear on release, plugin editor hide/close or state load and do not overwrite saved switch parameters.
+
+#### INV — invert the selection
+
+INV reverses the effective states of **assigned** Kill switches after individual sequencer modulation. It never rewrites the underlying selection or patterns. Unassigned switches are unaffected.
+
+Example using a three-band preset:
+
+| | Kill 1: Low | Kill 2: Mid | Kill 3: High |
+| --- | --- | --- | --- |
+| Normal selection | Pass | **Kill** | Pass |
+| INV active | **Kill** | Pass | **Kill** |
+| INV released (M mode) | Pass | **Kill** | Pass |
+
+```mermaid
+flowchart LR
+    A[Base Kill states] --> B[Individual sequencer modulation]
+    B --> C{INV active?}
+    C -->|No| D[Effective Kill states]
+    C -->|Yes| E[Reverse assigned states]
+    E --> D
+    D --> F[EQ response and switch colours]
+```
+
+Drag the `::` handle on a Kill switch or INV to TARGETS. Switch modulation is binary: at least 50% of full directional movement after target depth changes the state. Unipolar + can turn a base-off switch on; Unipolar - can turn a base-on switch off; Bipolar can override in either direction. Smaller or neutral movement retains the base state. Disabling modulation restores the underlying state.
+
+Kill states and assignments are saved and host-automatable. The global Kill M/T preference is saved in DAW instance state only. INV and its mode are saved parameters, host-automatable and MIDI-learnable; MIDI CC controls their values directly. Point bypass and band monitoring retain precedence.
+
+### Kill filter and presets
+
+Select **Kill** in a point's filter-type dropdown to create a visible frequency rejection range.
+
+| Control | Function |
+| --- | --- |
+| LOW | Lower boundary |
+| HIGH | Upper boundary |
+| SLOPE | Soft, Sharp or Max boundary steepness |
+| Horizontal drag | Move both boundaries, retaining width |
+| Scroll up / down | Narrow / widen around the geometric centre |
+| Shift + scroll | Fine width adjustment |
+
+LOW and HIGH remain independently adjustable. Scroll stops at the frequency limits and does not move the centre. Crossed boundaries are ordered internally. LOW at 20 Hz extends to DC; HIGH at 20 kHz extends to Nyquist.
+
+The graph shows both boundaries, a coloured region and a numbered handle even when the assigned switch is off. An unassigned enabled Kill point rejects its range continuously; assigning it to a switch makes that switch control its rejection.
+
+#### Width versus slope
+
+```text
+        LOW                 HIGH
+         |                    |
+PASS ────┐                    ┌──── PASS
+         │    KILLED RANGE    │
+         └────────────────────┘
+         <------ WIDTH ------->
+```
+
+*Conceptual response, not a measured curve. Real boundaries have a transition region.*
+
+Changing width moves LOW and HIGH. Changing slope controls the steepness of the transitions, not the width. Soft has a wider transition; Sharp is steeper; Max has the narrowest transition and longest settling/ringing.
+
+The filters use double-precision elliptic IIR sections, with nominal 112 dB stopband rejection and approximately 0.1 dB passband ripple per filter. All three slopes target the same stopband rejection. These are causal filters, not ideal brick walls: steep settings can ring and do not instantly remove all transient energy. No extra plugin latency is reported. The graph displays the steady-state response within its ±36 dB scale.
+
+LOW, HIGH and SLOPE support automation and MIDI Learn. Use the Kill switch for sequencer control; direct sequencing of range boundaries, Dynamic EQ and signal-part weighting are not supported for this filter type. Other stored point settings remain available when changing types.
+
+#### Factory Kill EQ presets
+
+Open the preset browser and choose **Kill EQ**.
+
+| Preset | Active assignments | Unassigned switches |
+| --- | --- | --- |
+| 3-Band Kill | 1–3 | 4–7 |
+| 4-Band Kill | 1–4 | 5–7 |
+| 5-Band Kill | 1–5 | 6–7 |
+| 6-Band Kill | 1–6 | 7 |
+| 7-Band Kill | 1–7 | None |
+
+Each preset creates real numbered points with logarithmically spaced, editable ranges using Max slope. All switches start off.
+
+```text
+LOW FREQUENCIES                                  HIGH FREQUENCIES
+3-Band    [       1       ][       2       ][       3       ]
+4-Band    [     1     ][     2     ][     3     ][     4     ]
+5-Band    [    1    ][    2    ][    3    ][    4    ][    5    ]
+6-Band    [   1   ][   2   ][   3   ][   4   ][   5   ][   6   ]
+7-Band    [  1  ][  2  ][  3  ][  4  ][  5  ][  6  ][  7  ]
+```
+
+*Illustrative assignment layouts on a logarithmic frequency axis.*
+
+With MIX fully wet and bypass off, activating every assigned switch in a factory preset reaches exact wet silence after a 20 ms ramp. Releasing all switches restores the signal. This full-range mute applies when active Stereo (or effective mono) ranges cover DC–Nyquist; channel-specific or incomplete ranges do not necessarily mute both channels.
+
+The five factory presets are created on first launch if absent. Existing files are never overwritten. See [preset compatibility](#preset-compatibility) if upgrading from an older development build.
+
+### Dynamic and transient EQ
+
+#### Dynamic EQ
+
+Right-click a Bell, Low Shelf, High Shelf or Tilt point and tick **Dynamic EQ**. Its floating panel expands to reveal four controls:
+
+| Control | Range | Init | Purpose |
+| --- | --- | --- | --- |
+| THRESH | -80 to 0 dBFS | -24 dBFS | Level above which dynamic gain changes |
+| RANGE | -24 to +24 dB | -6 dB | Maximum cut or boost; zero disables detection |
+| ATTACK | 0.1–200 ms | 10 ms | Detector rise time |
+| RELEASE | 5–2,000 ms | 150 ms | Detector fall time |
+
+One dB of detector level above threshold produces one dB of gain movement, capped by RANGE and the point's ±36 dB gain limits. Negative RANGE cuts; positive RANGE boosts.
+
+```mermaid
+flowchart LR
+    A[Main input or external sidechain] --> B[Detector tuned by FREQ and Q]
+    B --> C[Threshold, attack and release]
+    C --> D[Range-limited gain change]
+    E[Base point gain] --> F[Effective EQ gain]
+    D --> F
+```
+
+The detector respects the selected channel mode. Stereo links channels using the larger detected amplitude. Attack/Release describe the detector; the EQ itself follows the smoothed gain target. The original graph point remains editable while the response follows the current dynamic target. Kill and point bypass take precedence.
+
+Dynamics settings are retained when switching to an unsupported filter type. FREQ/GAIN/Q sequencing continues to work. The four dynamics knobs support MIDI Learn and automation, but are not separate sequencer targets. All points start static.
+
+#### External sidechain
+
+Right-click a dynamic point and select **Dynamic EQ detector → Internal input / External sidechain**. Internal is the default. To use External, route audio to Prism's optional mono/stereo sidechain input in your host.
+
+The sidechain is used only for detection and is never mixed into the audio output. A mono sidechain is duplicated for detection (so Side detects silence). If the sidechain bus is disabled or silent, dynamic gain returns toward neutral rather than falling back to the main input. The source is saved and automatable; monitoring and spectrum still use the main signal.
+
+#### Transient and sustain EQ
+
+Right-click a point and choose **Signal part → All / Transient / Sustain**.
+
+| Mode | Behaviour |
+| --- | --- |
+| All | Normal EQ |
+| Transient | Weights the correction toward rising attacks |
+| Sustain | Weights the correction toward the remaining signal |
+
+Fast and slow envelopes estimate attack activity, with complementary smooth weights for Transient and Sustain. This is adaptive EQ, not exact source separation or look-ahead processing. Detection follows the point's frequency, Q and channel mode and always uses the main input, even if Dynamic EQ uses a sidechain.
+
+Works with the original eight filter types, independently of Dynamic EQ and modulation. Kill overrides weighting, and point bypass takes precedence. The graph displays the approximate weighted wet response; the base handle stays fixed. The mode is saved and automatable, introduces no extra latency, and unused detectors sleep.
+
+#### Automatic gain compensation (AGC)
+
+Click **AGC** beneath OUT to gradually match the wet EQ signal's RMS level to its input. The live correction appears below the button. OUT remains an independent trim.
+
+- Stereo-linked correction from -12 to +12 dB, with 100 ms measurement windows, approximately 400 ms power averaging and 750 ms gain smoothing.
+- Correction holds during Kill, solo, very quiet input or near-total rejection; INPUT gating pauses measurement during attenuated samples.
+- Disabling AGC or removing all active filters returns its correction to unity over 20 ms. Bypass/state resets clear learned levels.
+
+AGC is off by default, saved, automatable and MIDI-learnable. It does not modify point settings or the EQ curve and is not a sequencer target. It performs RMS matching, not perceptual loudness matching or limiting; large boosts can still clip.
+
+### Sequencers
+
+Prism has three independently enabled modulation sequencers. Each has its own 32 steps, timing settings and 16 target slots. All three can operate simultaneously.
+
+#### Power and selection
+
+```mermaid
+flowchart TD
+    A[Master SEQ LED] --> B[SEQ 1 power]
+    A --> C[SEQ 2 power]
+    A --> D[SEQ 3 power]
+    B --> E[SEQ 1 modulation]
+    C --> F[SEQ 2 modulation]
+    D --> G[SEQ 3 modulation]
+    H[SEQ 1 timing settings] --> E
+    H --> I[Independent Gate]
+    J[Gate Mode] --> I
+    K[SEQ 2 timing settings] --> F
+    L[SEQ 3 timing settings] --> G
+```
+
+- Click the header SEQ text to open or close the panel; its LED controls modulation power.
+- SEQ 1/2/3 radio buttons select which bank you are editing. Their adjacent green LEDs control each bank independently.
+- Init: master and SEQ 1 enabled, SEQ 2/3 disabled; all three use Sine.
+- Gate shares SEQ 1's timing but has its own independent power (see [Gate](#gate)).
+
+#### Assigning targets
+
+1. Select the desired sequencer bank.
+2. Drag an eligible `::` parameter heading or switch handle into TARGETS.
+3. Adjust the left dial for **Depth** and the right dial for **Phase**.
+4. Enable the target and the bank, then start playback or trigger it with MIDI as appropriate.
+
+| Target control | Function |
+| --- | --- |
+| Enable | Activate or bypass this assignment |
+| Depth (left) | Amount of modulation |
+| Phase (right) | Offset through the playback cycle, 0–360° (default 0°) |
+
+Phase shifts a target through the complete playback cycle, not through each oscillation of a multi-cycle waveform. 0° and 360° are equivalent. In Once mode, an offset can reach and hold the last step early but cannot extend or retrigger the phrase. Gate timing is not phase-shifted by targets.
+
+Both dials support the standard drag, scroll, Shift and reset gestures. Hover or edit them to see their values in the information strip. Depth, Phase and target enable support MIDI Learn and host automation.
+
+**One parameter, one owner:** an assigned parameter belongs to only one target slot across all three banks, even if disabled. Drag it to another bank and choose **Move** or **Keep**. Move retains Depth, Phase and enabled state; Keep leaves the original unchanged. Dropping onto its own bank is a no-op. A full destination cannot remove the original assignment. Target randomisation also respects exclusive ownership.
+
+Target-choice IDs are saved but are not host-automatable or MIDI-learnable; presets and DAW states with invalid or duplicate assignments are rejected. The target parameter's own normal automation remains available.
+
+Available targets include FREQ, GAIN, Q and TILT for each of the 16 EQ points, seven Kill switches, INV and shared sequencer/output controls (94 choices in total). Only applicable controls are available for each point. Direct right-click sequencer assignment is not implemented; use the drag handles.
+
+#### Timing and shape controls
+
+| Control | Function |
+| --- | --- |
+| RATE | Step timing / note division |
+| HOST SYNC | Follow host tempo and musical position |
+| START / END | Define the playback range; LINK connects range adjustment |
+| DIRECTION | Choose how the range is played |
+| Polarity | Unipolar +, Bipolar or Unipolar - |
+| ATT / REL | Smooth rising and falling modulation |
+| DEPTH | Shape the overall strength of the stored pattern |
+| OFFSET | Apply an overall offset to the pattern |
+| WAVEFORM | Generate a modulation shape |
+| USER | Load a saved sequence |
+| ANIMATE | Control sequencer animation |
+| STEPS arrows | Rotate the step values around the 32-cell pattern |
+
+| Direction | Playback |
+| --- | --- |
+| Forward | Loop from START to END |
+| Reverse | Loop in the opposite direction |
+| Bounce | Travel back and forth through the range |
+| Random | Randomised order |
+| Played | Restart the forward pattern on the first held MIDI note |
+| Once | Play the selected range once on MIDI note-on, then release |
+
+For **Once**, route MIDI note events to Prism in your host. When HOST SYNC is enabled, Once follows host tempo rather than transport position. On completion, modulation returns to the unmodulated values and Gate releases if driven by SEQ 1's Once timing.
+
+With ordinary HOST SYNC playback, matching rates, ranges and directions produce matching clock positions. Different settings can intentionally create polyrhythms. All four position markers (three sequencers and Gate) use the same audio-block endpoint for their display; modulation remains block-rate and Gate sample-level.
+
+#### Editing the pattern
+
+Drag or scroll over a step to change its value. Scroll up moves the visible bar edge up, and scroll down moves it down, even in Unipolar - mode. Hover or edit to read its step number and percentage. Shift provides fine adjustment.
+
+DEPTH and OFFSET are bipolar and display one decimal place. Negative DEPTH contracts the steps toward neutral; positive DEPTH expands them toward full scale. At 100% DEPTH and zero OFFSET, unipolar steps reach full magnitude and bipolar steps retain their original signs (an exactly neutral step moves positive). Return DEPTH to 0% to recover the original pattern. Stored steps are not rewritten.
+
+Scroll WAVEFORM or USER to step through adjacent choices or saved sequences. The current choice remains selected; choose another item before reapplying the same one. User sequence files save the step/gate pattern, not target assignments. Loading a file containing Gate data in any bank can replace the shared Gate pattern.
+
+#### Example: oval EQ movement
+
+1. Select Sine, Bipolar, Forward and START 1 / END 32.
+2. Assign one point's FREQ and GAIN to two different target slots in the same bank.
+3. Set the right-hand Phase dials to 0° for FREQ and 90° for GAIN.
+4. Adjust their left-hand Depth dials independently. Use ATT/REL to smooth the movement.
+
+```text
+                       Gain +
+                         ↑
+                     .-------.
+                  .-'         '-.
+     FREQ low ←  (   Base point  )  → FREQ high
+                  '-.         .-'
+                     '-------'
+                         ↓
+                       Gain -
+```
+
+The base handle remains editable while the response and coloured displacement guide follow the modulation. The shape above is illustrative; actual movement depends on depth, smoothing and the chosen waveform.
+
+### Gate
+
+Gate is a rhythmic audio processor that can operate even when **all three modulation sequencers and the master SEQ LED are off**. It uses one shared 32-step pattern and SEQ 1's timing controls; the Gate Mode radio buttons determine whether and where it runs.
+
+#### Gate routing
+
+| Mode | Signal affected |
+| --- | --- |
+| INPUT | Signal entering the EQ/effects; the dry MIX path is unaffected |
+| EFFECT | Processed wet signal before MIX |
+| OUTPUT | Complete processed output after MIX and OUT |
+| OFF | No gating |
+
+#### Gate steps
+
+| State | What happens during a step |
+| --- | --- |
+| Off | Gate closed |
+| Short | Gate open for the initial SHORT length |
+| Long | Gate open for the initial LONG length |
+| Rest | Gate open throughout |
+
+```text
+             One step (time →)
+Off          _____________________
+Short        ─────┐_______________
+Long         ───────────────┐_____
+Rest         ─────────────────────
+```
+
+*High line = passing audio; low line = gating. Actual transitions are smoothed.*
+
+SHORT adjusts the opening duration from 10–60% of a step; LONG from 65–95%. Use the GATE arrows to rotate the Gate pattern without changing modulation step values. Randomisation is also available. Gate controls and the step grid remain editable when Gate Mode is OFF.
+
+#### Shared timing and dimming
+
+SEQ 1's RATE, HOST SYNC, START, LINK, END and DIRECTION remain available whenever either SEQ 1 modulation or Gate is active.
+
+| SEQ 1 modulation | Gate | Shared timing controls |
+| --- | --- | --- |
+| On | On | Lit |
+| On | Off | Lit |
+| Off | On | Lit |
+| Off | Off | Dimmed and disabled |
+
+Here, SEQ 1 modulation is on only when both the master and bank LEDs are enabled. SEQ 2/3 timing follows only their own modulation power.
+
+Gate step colours follow the SEQ 1 theme colour regardless of which bank is selected. Other Gate controls retain their normal theme colours. The Gate row, arrows and SHORT/LONG controls dim only when Gate Mode is OFF; its mode options remain fully visible. Its active-step marker follows its own active state, using the same clock as SEQ 1. Inactive modulation paths are skipped; SEQ 1's shared clock runs whenever either engine requires it.
 
 ### MIDI Learn
 
-The header SEQ master power LED and the three bank power LEDs have separate MIDI Learn targets and independent CC assignments. The bank selector radio buttons only change the edited bank.
+Use hardware MIDI CC controls for performance or automation. Your host must route MIDI CC messages to Prism.
 
+1. Click the MIDI socket icon beside Randomise to enter Learn mode.
+2. Left-click an outlined control to arm it.
+3. Move a hardware control that sends MIDI CC.
+4. Confirm that the CC badge appears, then click the MIDI icon again to leave Learn mode.
 
-MIDI Learn and existing assignments remain available when the plug-in’s own Power switch is off, as long as the host delivers MIDI CC messages. Native host bypass is separate; CCs are also captured in the bypass callback when the host invokes it. A host that suspends processing or stops forwarding MIDI while bypassed cannot be controlled by the plug-in.
+Right-click an outlined control to clear its assignment. Mappings work with the editor closed and are stored per DAW instance, separately from sound presets. New instances start unassigned. The former global `MidiLearn.ini` is not used.
 
-Click the MIDI socket beside Random, left-click an outlined parameter, then move a hardware MIDI CC control. The CC badge appears at the bottom centre of its outline. Right-click an outlined parameter to clear its assignment. Click the MIDI icon again to leave Learn mode. Mappings remain active with the editor closed and are saved in each plugin instance’s DAW project state, independently of sound presets. New instances start unassigned; loading a project restores only its own assignments. The former global `MidiLearn.ini` is no longer read or written. The host must deliver MIDI CC messages to the plug-in.
+The master SEQ LED and all three bank power LEDs have separate mappings. Bank selector radios only choose the edited bank. WAVEFORM and USER can also be learned; CC values select entries across the available list (USER ignores an empty file list).
 
-For the selected 32-step sequencer, enable SEQ and MIDI Learn, then click the outlined STEPS arrow pair or GATE arrow pair and move a hardware control transmitting absolute MIDI CC values (0–127). Each pair has its own CC assignment. Every increase of one CC unit rotates right by one cell; every decrease of one rotates left by one cell. Larger changes rotate by the exact signed difference, wrapping across all 32 cells, even when intermediate messages arrive between updates. STEPS rotates values only; GATE rotates gate states only. Learning establishes the starting position without rotating the pattern; restored mappings use the first received value as their starting position. Mappings work with the editor closed while the host forwards MIDI. Right-click either outlined pair to clear it. Other MIDI controls remain unchanged. Relative encoder modes are not supported for these nudges; configure the controller or host to send absolute CC values.
+#### Pattern nudging with MIDI
 
-#### Shared interface controls
+With SEQ and MIDI Learn enabled, arm the STEPS or GATE arrow pair and move an **absolute** MIDI CC controller (0–127).
 
-- GUI Zoom: choose a percentage or resize the window. Only **Set as Default** changes the global `Settings/ZoomDefault.txt` preference. Host state restores each instance’s zoom independently of effect presets.
-- MIDI Learn: WAVEFORM and USER can be assigned just like other dropdowns. CC values select items across the available list; USER uses the current file list and safely ignores an empty list. Sequence actions run on the message thread even with the editor closed.
+- Each increase of one CC unit rotates the pattern one cell right; each decrease rotates left.
+- Larger changes rotate by the exact signed difference, wrapping across all 32 cells.
+- STEPS affects modulation values only; GATE affects the shared Gate states only.
+- Learning establishes a starting position without rotating. Restored mappings use the first received value as their starting position.
 
-Both TARGETS dials use the product theme-bar accent independently of the four sequencer/gate theme colours.
+Each arrow pair has its own mapping. Relative encoder modes are not supported for this action; configure the hardware or host to send absolute CC values.
+
+MIDI Learn and mappings remain available when Prism's own Power is off, provided MIDI reaches the plugin. Native host bypass is separate: some hosts stop processing or forwarding MIDI while bypassed, in which case Prism cannot respond.
+
+### Presets and portable data
+
+#### Preset browser
+
+Browse folders and favourites, step through presets, or copy/paste settings. The seven Kill switches, their M/T LED and INV remain available while the browser is open, so you can audition presets without closing it. Use SAVE to update the associated file and SAVE AS to create a new one. Overwriting an existing file requires confirmation; Cancel or Escape leaves it unchanged.
+
+Right-click a preset (including one in Favourites) and choose Delete to move it to the Recycle Bin after confirmation. Deleting the loaded preset leaves the current sound intact but clears its file association.
+
+#### Return to a clean starting point
+
+Open **Default → INIT** to restore the factory parameter settings: no EQ points, no assigned Kill switches or sequencer targets, INV off, MIX fully wet and OUT at 0 dB. The sequencer patterns and power return to their original defaults. Gate starts in INPUT mode with every step set to Rest (audio passes through).
+
+INIT is created automatically on launch if missing, using Prism's actual current factory parameter state. Existing files are never overwritten. To regenerate an edited INIT file, move it out of the Presets folder and reload the plugin. Instance settings such as MIDI mappings, zoom, theme and the Kill group M/T mode remain unchanged. Turn off Mix Lock if you also want to reset MIX.
+
+#### Folder structure
+
+Prism creates its data directory beside the VST3 file or bundle when it runs, not during compilation.
+
+```text
+Prism.vst3
+Prism_Data/
+├── Settings/
+│   ├── Theme.xml
+│   └── ZoomDefault.txt
+├── Presets/
+│   ├── Default/
+│   │   └── INIT.prismpreset
+│   └── Kill EQ/
+│       ├── 3-Band Kill.prismpreset
+│       ├── 4-Band Kill.prismpreset
+│       ├── 5-Band Kill.prismpreset
+│       ├── 6-Band Kill.prismpreset
+│       └── 7-Band Kill.prismpreset
+├── Sequences/
+└── Themes/
+```
+
+*Key folders and factory presets; additional files and user subfolders may be present.*
+
+| File | Purpose |
+| --- | --- |
+| `.prismpreset` | Sound and parameter settings, including target assignments |
+| `.prismseq` | Modulation step/gate pattern, without target assignments |
+| `.xml` in Themes | Shareable component colour palette |
+
+Back up `Prism_Data` with the plugin. If the portable Settings folder cannot be created or written to, the component-theme system uses `%APPDATA%/Dead Channel Audio/Prism_Data/Settings` and its sibling Themes folder as a fallback. This does not change the storage policy for other settings.
+
+#### Preset compatibility
+
+The current development state schema is **17**. Older development presets and host states are incompatible; Prism does not migrate them. If upgrading from the earlier Kill preset implementation, move the old factory presets out of `Presets` before launch so the current versions can be generated. Do not discard your custom presets. The current factory folder is **Kill EQ**, not Kill or Kill Points.
+
+### Appearance and zoom
+
+#### GUI zoom
+
+Click the visible logo to open the zoom menu. Choose 75–300% in 25% increments, or resize the window from its corner. The menu shows the current zoom and ticks an exact listed match. **Set as Default** saves zoom for new instances; each DAW instance saves its own zoom separately from effect presets.
+
+#### THEME knob
+
+| Position | Appearance |
+| --- | --- |
+| 0% | Background artwork |
+| 50% | Centre gradient (charcoal by default) |
+| 100% | Effect-colour gradient |
+
+The knob blends continuously between these positions. The main and sequencer surrounds share a vertical gradient but remain visually separate. The colour bar and target Depth/Phase accents use the right gradient's top colour, independently of the bar's opacity.
+
+#### Theme Editor
+
+Click the gear to open the floating colour editor, centred over Prism. Drag its title strip to move it around the desktop. It scales with GUI zoom and stays above the plugin during editing.
+
+- Select a component swatch and adjust it with the colour picker.
+- Click the full-width preview to type or paste a six-digit RGB hex code, with or without `#`. Valid values apply immediately; invalid or incomplete entries restore the current colour on Enter or focus loss.
+- Right-click a swatch to Copy or Paste; use Reset colour or Reset all for factory colours.
+- Load browses `.xml` themes and their subfolders. Save updates the current file after confirmation; Save As chooses a new destination and confirms overwrites.
+- **Set as Default** saves the palette for new plugin instances.
+
+| Theme role | Affects |
+| --- | --- |
+| Centre gradient top / bottom | Background at THEME 50% |
+| Right gradient top / colour bar | Upper background at 100%, colour bar and target dials |
+| Right gradient bottom | Lower background at 100% |
+| Effect accent / popup borders | Floating panel borders |
+| Main / sequencer panel backgrounds | Independent inset backgrounds |
+| EQ spectrum IN / OUT | Spectrum traces, fills and legend |
+| Sequencer 1 / 2 / 3 | Individual modulation banks; SEQ 1 also colours Gate steps |
+
+The edited palette stays with the live instance even after its editor closes, but is not part of DAW state or effect presets. Sequencer colours are global palette roles, not preset HSL parameters. There is no separate Gate step colour swatch. The current XML theme format requires all **45 component colours**; older development palettes are rejected. Reapply and save desired colours using the current editor.
 
 ## Build
 
-Place the project at `_Projects\Prism` beside `_Projects\_Tools`. Keep `Resources\logo.png` (up to 320 × 43 recommended) and `Resources\background.jpg` (910 × 520 recommended) in the project folder. The background is optional; missing or invalid artwork falls back to the surround gradient at the artwork end of THEME. Rebuild after replacing either artwork file. Future source updates exclude Resources.
+For building from source, place Prism beside the shared tools folder:
 
-Save your PHI session before building. Double-click `- Build.bat`; it forcibly closes any running `PolyHostInterface.exe` instance before building, so unsaved host changes may be lost. Close other VST3 hosts normally if they are using Prism. The script expects:
+```text
+_Projects/
+├── _Tools/
+│   ├── cmake/_4.5.1/bin/cmake.exe
+│   └── JUCE/_9.0.4/
+└── Prism/
+    ├── - Build.bat
+    ├── source/
+    └── Resources/
+        ├── logo.png
+        └── background.jpg
+```
 
-- CMake at `_Projects\_Tools\cmake\_4.5.1\bin\cmake.exe`
-- JUCE 9.0.4 at `_Projects\_Tools\JUCE\_9.0.4`
-- Visual Studio Community 2026 x64
+Visual Studio Community 2026 x64 is also required. Keep your existing Resources folder; source updates exclude it. Use the final Artvera logo artwork and rebuild after replacing artwork. The logo is fitted into the 207 × 43 px header area; optional background artwork is 910 × 520 px. Missing or invalid background artwork falls back to the surround gradient.
 
-The portable binary is written to `dist\Prism.vst3`. If the build fails, send `Results.log`.
+1. **Save your PHI session first.** The build script forcibly closes running `PolyHostInterface.exe` instances. Unsaved changes may be lost. Close any other VST3 host normally before building.
+2. Double-click `- Build.bat` in the Prism project folder.
+3. Find the portable binary in `dist/Prism.vst3`. The build does not install the plugin or create the data directory.
+
+If the build fails, send `Results.log`.
 
 ## Testing
 
-- Double-click `- Build.bat` and confirm the host identifies the expected Prism version.
-- Verify default audio transparency, preset and sequence save/load, parameter reset gestures, MIDI Learn and normal host shutdown.
-- Assign a parameter to TARGETS and compare its depth dial ring/arc with the main colour bar at THEME 50%. Verify the dial remains visible at THEME 0% and 100%, and changing the sequencer theme colours affects the bank colour, not the target dial accent.
-- Test GUI zoom, radio examples and host automation.
-- Open the gear editor, verify centring, movement outside the plugin and topmost behaviour during normal GUI interaction. Verify palette changes in the main panels, sequencer, preset browser, MIDI Learn and dropdowns; copy/paste, individual/all resets, Save/Save As confirmation and Load. Save as Default and reload the plugin, then open a DAW project with a different palette history: colours must come from the plugin, while instance zoom and sequencer HSL are restored normally. Test multiple instances, cancel file dialogs, and close the host with the theme editor open.
+Use this checklist after compiling or updating Prism:
 
+| Area | What to verify |
+| --- | --- |
+| Build | No errors or warnings; host reports the expected version |
+| Audio | Default transparency, normal EQ, MIX/OUT, bypass, mono/stereo and safe output levels |
+| Kill | Each factory layout, individual rejection, full wet silence, restoration, independent M/T and INV, monitoring; test both modes with the preset browser open |
+| Sequencers | Target assignment/transfer, independent bank power, matched HOST SYNC timing, Depth/Phase and reset gestures |
+| Gate | Works with all modulation off; correct routing and timing-control dimming |
+| MIDI | Learn, clear, nudge, persistence, host automation and editor-closed operation |
+| Files | Default/INIT creation and loading, preset/sequence save and load, overwrite confirmation, current-format validation |
+| Appearance | Zoom, palette editing and default persistence, copy/paste/reset, Save/Save As/Load, target dial colour, theme endpoints |
+| Host shutdown | Reopen the editor, test multiple instances, cancel dialogs and close the host normally with theme editor open |
 
-### Sequencer controls
-
-Hold Shift before dragging a rotary control, a sequence step or a target-depth knob for five-times finer adjustment; hold Shift while scrolling for finer adjustment too. Drag precision is selected when the drag begins, so switching modifiers cannot jump the value during a drag. Discrete controls retain their minimum legal increment. Scroll over a sequence step to adjust its value: scroll up moves the visible bar edge upwards and scroll down moves it downwards in all polarity modes, including Unipolar -. Hover or edit to see the step number and percentage alongside the usual help. DEPTH and OFFSET are bipolar rotary controls displaying one decimal place (e.g. -25.5%, 0%, 25.5%), including during Shift fine adjustment. Negative DEPTH contracts every step toward neutral; positive DEPTH moves every step linearly toward full scale, including steps at zero. At 100% DEPTH with OFFSET at 0%, both unipolar modes reach full magnitude; bipolar steps retain their original sign (an exactly neutral step moves positive). Return DEPTH to 0% to recover the original shape; stored steps are never rewritten. The small green LED to the left of the SEQ text controls sequencer power independently of opening the panel; HOST SYNC is orange. ONCE starts at a MIDI note-on and plays the selected range once, then restores the unmodulated values and releases Gate. Parameter modulation is evaluated per audio block; Gate uses sample-level timing. Route MIDI note events to the effect in your host. With HOST SYNC enabled, ONCE follows host tempo rather than transport position. MIX is displayed as -100% dry, 0% balanced and 100% wet.
-
-Bipolar knob readouts show a minus sign only for negative values (for example -25%, 0%, 25%); positive values have no plus prefix.
+For development history, see [Changelog.md](Changelog.md). For the feature roadmap, see [PROJECT_PLAN.md](PROJECT_PLAN.md).

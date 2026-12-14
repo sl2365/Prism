@@ -4571,7 +4571,8 @@ void PrismAudioProcessorEditor::updatePresetBrowserVisibility()
     {
         if (presetBrowserOpen) eqGraph->dismissPointControls();
         eqGraph->setVisible(!presetBrowserOpen);
-        eqGraph->killHeaderComponent().setVisible(!presetBrowserOpen);
+        // The performance header is a sibling of the graph, not part of the browser.
+        eqGraph->killHeaderComponent().setVisible(true);
     }
     autoGainButton.setVisible(!presetBrowserOpen);
     autoGainReadout.setVisible(!presetBrowserOpen && autoGainButton.getToggleState());
@@ -5884,6 +5885,7 @@ void PrismAudioProcessorEditor::timerCallback()
     if (eqGraph != nullptr)
     {
         if (eqGraph->isVisible()) eqGraph->refresh();
+        else if (eqGraph->killHeaderComponent().isShowing()) eqGraph->refreshKillHeader();
         eqGraph->updateSpectrum();
     }
 

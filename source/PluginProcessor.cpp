@@ -48,6 +48,7 @@ PrismAudioProcessor::PrismAudioProcessor()
     initialiseInterfaceState();
     setSavedParameterState(parameters.copyState());
     getPresetsDirectory().createDirectory();
+    installInitPreset();
     installKillPresets();
     getSequencesDirectory().createDirectory();
     for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
@@ -453,6 +454,27 @@ juce::File PrismAudioProcessor::getPresetsDirectory()
 juce::File PrismAudioProcessor::getSequencesDirectory()
 {
     return getDataDirectory().getChildFile("Sequences");
+}
+
+void PrismAudioProcessor::installInitPreset()
+{
+    // Called during construction, before the host can restore or edit parameters.
+    const auto folder = getPresetsDirectory().getChildFile("Default");
+    if (folder.createDirectory().failed()) return;
+    const auto file = folder.getChildFile("INIT.prismpreset");
+    if (file.exists()) return;
+
+    auto state = parameters.copyState();
+    state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    state.removeProperty("currentPresetPath", nullptr);
+    stripInstanceProperties(state);
+    if (!validateSequencerTargetState(state)) return;
+    if (const auto xml = state.createXml())
+    {
+        juce::TemporaryFile temp(file);
+        if (temp.getFile().replaceWithText(xml->toString()) && !file.exists())
+            temp.overwriteTargetFileWithTemporary();
+    }
 }
 
 void PrismAudioProcessor::installKillPresets()

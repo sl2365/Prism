@@ -257,6 +257,7 @@ private:
     std::atomic<bool> heldKillInvert {false};
     std::array<prismEq::killBands::Bank,prismEq::pointCount> rangeKills;
     prismEq::killBands::Mute rangeMute;
+    void installInitPreset();
     void installKillPresets();
     prismEq::BandSolo bandSolo;
     prismEq::AutoGain autoGain;
