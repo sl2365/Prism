@@ -3,6 +3,7 @@
 #include "InterfaceStateLogic.h"
 #include <cmath>
 #include <algorithm>
+#include <charconv>
 
 #if JUCE_WINDOWS
  #include <windows.h>
@@ -100,6 +101,7 @@ bool isSequencerNudge(const juce::String& id)
 
 bool PrismAudioProcessor::isMidiLearnTarget(const juce::String& id) const
 {
+    if (prismfx::sequencer::isTargetAssignmentId(id)) return false;
     return prismfx::sequencer::baseId(id) == "sequencerWaveform" || prismfx::sequencer::baseId(id) == "sequencerUserSequence"
         || isSequencerNudge(id) || parameters.getParameter(id) != nullptr;
 }
@@ -192,6 +194,7 @@ bool PrismAudioProcessor::selectUserSequence(const juce::File& file, bool force,
 
 void PrismAudioProcessor::dispatchMidiValue(const juce::String& id, int value)
 {
+    if (prismfx::sequencer::isTargetAssignmentId(id)) return;
     const int bank = prismfx::sequencer::bankForId(id);
     const auto base = prismfx::sequencer::baseId(id);
     if (base == "sequencerWaveform") { selectWaveform(dca::interfaceState::ccIndex(value, 14), false, bank); return; }
@@ -465,7 +468,10 @@ juce::Result PrismAudioProcessor::savePresetToFile(
     if (! parent.isDirectory() && parent.createDirectory().failed())
         return juce::Result::fail("The preset folder could not be created.");
 
+    const juce::ScopedLock lock(midiStateLock);
     auto state = parameters.copyState();
+    if (!validateSequencerTargetState(state))
+        return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
     const auto xml = state.createXml();
@@ -502,6 +508,9 @@ juce::Result PrismAudioProcessor::loadPresetFromFile(
         != stateSchemaVersion)
         return juce::Result::fail(
             "This preset does not use the current Prism schema.");
+
+    if (!validateSequencerTargetState(restored))
+        return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
 
     restored.removeProperty("currentPresetPath", nullptr);
     for (int i = restored.getNumChildren(); --i >= 0;)
@@ -681,7 +690,7 @@ PrismAudioProcessor::createParameterLayout()
             bankName + " Range Link", false));
         layout.push_back(std::make_unique<APC>(
             juce::ParameterID(prismfx::sequencer::bankId("sequencerDirection", bank), 1), bankName + " Direction",
-            juce::StringArray { "Loop", "Bounce", "Reverse", "Played", "Random", "Once" },
+            juce::StringArray { "Forward", "Bounce", "Reverse", "Played", "Random", "Once" },
             0));
         layout.push_back(std::make_unique<APB>(
             juce::ParameterID(prismfx::sequencer::bankId("sequencerBipolar", bank), 1), bankName + " Bipolar", false));
@@ -717,7 +726,8 @@ PrismAudioProcessor::createParameterLayout()
         {
             layout.push_back(std::make_unique<APC>(
                 juce::ParameterID(prismfx::sequencer::targetParameterId(slot, bank), 1),
-                bankName + " Target " + juce::String(slot + 1), targetNames, 0));
+                bankName + " Target " + juce::String(slot + 1), targetNames, 0,
+                juce::AudioParameterChoiceAttributes().withAutomatable(false)));
             layout.push_back(std::make_unique<APB>(
                 juce::ParameterID(
                     prismfx::sequencer::targetEnabledParameterId(slot, bank), 1),
@@ -836,18 +846,143 @@ float PrismAudioProcessor::load(const std::atomic<float>* value) noexcept
     return std::isfinite(loaded) ? loaded : 0.0f;
 }
 
-int PrismAudioProcessor::assignedSequencerBank(int targetChoice) const noexcept
+prismfx::sequencer::TargetLayout PrismAudioProcessor::sequencerTargetLayout() const noexcept
 {
-    if (targetChoice <= 0) return -1;
+    prismfx::sequencer::TargetLayout layout;
     for (int bank = 0; bank < prismfx::sequencer::bankCount; ++bank)
     {
-        const auto& b = bankPointers(bank);
-        for (size_t slot = 0; slot < b.sequencerTargets.size(); ++slot)
-            if (static_cast<int>(std::lround(load(b.sequencerTargets[slot]))) == targetChoice)
-                return bank;
+        const auto& bankRaw = bankPointers(bank);
+        for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
+            layout.choices[static_cast<size_t>(bank)][slot] = juce::roundToInt(load(bankRaw.sequencerTargets[slot]));
     }
+    return layout;
+}
+
+bool PrismAudioProcessor::validateSequencerTargetState(const juce::ValueTree& state)
+{
+    using namespace prismfx::sequencer;
+    TargetLayout layout;
+    for (int bank = 0; bank < bankCount; ++bank)
+        for (int slot = 0; slot < targetSlotCount; ++slot)
+        {
+            const auto id = targetParameterId(slot, bank);
+            int matches = 0;
+            for (int i = 0; i < state.getNumChildren(); ++i)
+            {
+                const auto child = state.getChild(i);
+                if (child.getProperty("id").toString() != id) continue;
+                if (++matches != 1 || !child.hasProperty("value")) return false;
+                const auto valueText = child.getProperty("value").toString();
+                const auto* begin = valueText.toRawUTF8();
+                const auto* end = begin + valueText.getNumBytesAsUTF8();
+                double value = 0.0;
+                const auto parsed = std::from_chars(begin, end, value);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(value) || value < 0.0
+                    || value > static_cast<double>(targets.size()) || std::floor(value) != value) return false;
+                layout.choices[static_cast<size_t>(bank)][static_cast<size_t>(slot)] = static_cast<int>(value);
+            }
+            if (matches != 1) return false;
+        }
+    return layout.valid();
+}
+
+int PrismAudioProcessor::assignedSequencerBank(int targetChoice) const noexcept
+{
+    if (!prismfx::sequencer::TargetLayout::validChoice(targetChoice)) return -1;
+    // Label colour follows ownership, not enabled state.
+    for (int bank = 0; bank < prismfx::sequencer::bankCount; ++bank)
+        for (auto* choice : bankPointers(bank).sequencerTargets)
+            if (juce::roundToInt(load(choice)) == targetChoice) return bank;
     return -1;
 }
+
+dca::targetOwnership::DropPlan PrismAudioProcessor::planSequencerTargetDrop(int choice, int bank) const noexcept
+{
+    return sequencerTargetLayout().plan(choice, bank);
+}
+
+void PrismAudioProcessor::setSequencerTargetValue(const juce::String& id, float value)
+{
+    if (auto* parameter = parameters.getParameter(id))
+    {
+        const auto normalised = parameter->convertTo0to1(value);
+        if (parameter->getValue() == normalised) return;
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(normalised);
+        parameter->endChangeGesture();
+    }
+}
+
+bool PrismAudioProcessor::commitSequencerTargetDrop(int choice, int bank, dca::targetOwnership::Location expectedOwner)
+{
+    using namespace prismfx::sequencer;
+    using dca::targetOwnership::DropKind;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        // Recheck ownership and capacity after the asynchronous confirmation.
+        const auto plan = sequencerTargetLayout().plan(choice, bank);
+        if (!(plan.source == expectedOwner)) return false;
+        if (plan.kind == DropKind::unchanged) return true;
+        if (plan.kind != DropKind::add && plan.kind != DropKind::move) return false;
+        const int slot = plan.destination.slot;
+        if (plan.kind == DropKind::move)
+        {
+            const auto& source = bankPointers(plan.source.bank);
+            const auto index = static_cast<size_t>(plan.source.slot);
+            const auto depth = load(source.sequencerTargetDepth[index]);
+            const auto phase = load(source.sequencerTargetPhase[index]);
+            const auto enabled = load(source.sequencerTargetEnabled[index]);
+            // Clear source before publishing destination; no duplicate exists during the edit.
+            setSequencerTargetValue(targetParameterId(plan.source.slot, plan.source.bank), 0.0f);
+            setSequencerTargetValue(targetDepthParameterId(slot, bank), depth);
+            setSequencerTargetValue(targetPhaseParameterId(slot, bank), phase);
+            setSequencerTargetValue(targetEnabledParameterId(slot, bank), enabled);
+        }
+        else
+        {
+            setSequencerTargetValue(targetPhaseParameterId(slot, bank), 0.0f);
+            setSequencerTargetValue(targetEnabledParameterId(slot, bank), 1.0f);
+        }
+        setSequencerTargetValue(targetParameterId(slot, bank), static_cast<float>(choice));
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+    return true;
+}
+
+void PrismAudioProcessor::removeSequencerTarget(int bank, int slot)
+{
+    using namespace prismfx::sequencer;
+    if (!juce::isPositiveAndBelow(bank, bankCount) || !juce::isPositiveAndBelow(slot, targetSlotCount)) return;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        setSequencerTargetValue(targetParameterId(slot, bank), 0.0f);
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void PrismAudioProcessor::randomiseSequencerTargets(int bank)
+{
+    using namespace prismfx::sequencer;
+    if (!juce::isPositiveAndBelow(bank, bankCount)) return;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        const auto layout = sequencerTargetLayout();
+        if (!layout.valid()) return;
+        juce::Random random;
+        const auto replacement = layout.randomBank(bank, [&random](int count) { return random.nextInt(count); });
+        // Clear the whole edited bank before reassigning, so slot permutations cannot duplicate targets.
+        for (int slot = 0; slot < targetSlotCount; ++slot)
+            setSequencerTargetValue(targetParameterId(slot, bank), 0.0f);
+        for (int slot = 0; slot < targetSlotCount; ++slot)
+        {
+            setSequencerTargetValue(targetEnabledParameterId(slot, bank), random.nextBool() ? 1.0f : 0.0f);
+            setSequencerTargetValue(targetDepthParameterId(slot, bank), random.nextFloat());
+            setSequencerTargetValue(targetParameterId(slot, bank), static_cast<float>(replacement[static_cast<size_t>(slot)]));
+        }
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
 bool PrismAudioProcessor::isSequencerTargetAssigned(int targetChoice) const noexcept
 { return assignedSequencerBank(targetChoice) >= 0; }
 float PrismAudioProcessor::applySequencerFrames(int targetChoice, float baseValue,
@@ -974,9 +1109,18 @@ void PrismAudioProcessor::processBlock(
     const bool gateEnabled = gateMode != 3;
     struct GateClock { bool enabled = false, once = false, running = false; double phase = 0.0, increment = 0.0; int length = 32, first = 0, last = 31; Direction direction = Direction::loop; } gateClock;
     std::array<int, bankCount> displaySteps { -1, -1, -1 };
+    // Snapshot all slot choices once per block, including disabled banks/targets.
+    // Even if a host writes a structural choice directly, only one owner may modulate.
+    const auto targetLayout = masterEnabled ? sequencerTargetLayout() : TargetLayout {};
+    const auto owners = targetLayout.owners();
     auto priorFrames = previousFrames;
     for (int bank = 0; bank < bankCount; ++bank)
         if (!masterEnabled || load(bankPointers(bank).sequencerEnabled) < 0.5f) priorFrames[static_cast<size_t>(bank)] = {};
+    // Discard a previous-block modulation sample if its target has moved or been removed.
+    for (int bank = 0; bank < bankCount; ++bank)
+        for (size_t choice = 1; choice < owners.size(); ++choice)
+            if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
+                priorFrames[static_cast<size_t>(bank)][choice] = {};
     std::array<ModulationFrame, bankCount> frames {};
     for (int bank = 0; bank < bankCount; ++bank)
     {
@@ -1133,8 +1277,9 @@ void PrismAudioProcessor::processBlock(
             for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
             {
                 if (load(bankRaw.sequencerTargetEnabled[slot]) < 0.5f) continue;
-                const int choice = juce::roundToInt(load(bankRaw.sequencerTargets[slot]));
-                if (choice <= 0 || choice >= static_cast<int>(frame.size())) continue;
+                const int choice = targetLayout.choices[static_cast<size_t>(bank)][slot];
+                if (!TargetLayout::validChoice(choice)) continue;
+                if (!(owners[static_cast<size_t>(choice)] == dca::targetOwnership::Location { bank, static_cast<int>(slot) })) continue;
                 auto& destination = frame[static_cast<size_t>(choice)];
                 if (destination.assigned) continue;
                 float value = canonical;
@@ -1197,7 +1342,7 @@ void PrismAudioProcessor::processBlock(
             const auto& sample = frame[static_cast<size_t>(target)];
             if (!sample.assigned) continue;
             killEnabled[s] = prismEq::killValue(base, sample.canonical, sample.bipolar, sample.negative, sample.depth);
-            break; // discrete destinations: lowest-numbered active assigned bank wins
+            break; // only the owning bank can publish a Kill modulation sample
         }
         sequencerAnimatedNormalised[static_cast<size_t>(target-1)].store(assigned ? (killEnabled[s] ? 1.0f : 0.0f) : -1.0f, std::memory_order_relaxed);
     }
@@ -1386,6 +1531,7 @@ void PrismAudioProcessor::setStateInformation(const void* data, int size)
     if (static_cast<int>(state.getProperty("schemaVersion", 0))
         != stateSchemaVersion)
         return;
+    if (!validateSequencerTargetState(state)) return;
     const juce::ScopedLock lock(midiStateLock);
     restoreMidiMappingsFromState(state);
     setInstanceZoom(static_cast<int>(state.getProperty("instanceZoom", getInstanceZoom())));

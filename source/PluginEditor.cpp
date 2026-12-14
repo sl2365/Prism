@@ -1157,37 +1157,44 @@ public:
             repaint();
         }
 
+        ~TargetList() override
+        {
+            closingTargetList = true;
+            if (targetDialog != nullptr)
+            {
+                targetDialog->exitModalState(0);
+                targetDialog->setLookAndFeel(nullptr);
+                targetDialog.reset();
+            }
+        }
+
         void itemDropped(const SourceDetails& details) override
         {
             dragOver = false;
+            repaint();
+            if (targetDialog != nullptr) return;
             const int requested = prismfx::sequencer::targetChoiceForParameter(
                 details.description.toString().fromFirstOccurrenceOf(
                     sequencerTargetDragPrefix, false, false));
-            if (requested <= 0)
-                return;
-            int freeSlot = -1;
-            for (int slot = 0; slot < prismfx::sequencer::targetSlotCount;
-                 ++slot)
+            using dca::targetOwnership::DropKind;
+            const auto plan = processor.planSequencerTargetDrop(requested, bankIndex);
+            switch (plan.kind)
             {
-                const int existing = choiceForSlot(slot);
-                if (existing == requested)
-                {
-                    setParameterActualValue(enabled[static_cast<size_t>(slot)], 1.0f);
+                case DropKind::unchanged: return;
+                case DropKind::full:
+                    showTargetNotice("SEQ " + juce::String(bankIndex + 1)
+                        + " has no free target slots. No target assignments were changed.");
+                    return;
+                case DropKind::move: confirmTargetMove(requested, plan.source); return;
+                case DropKind::add:
+                    if (!processor.commitSequencerTargetDrop(requested, bankIndex, plan.source))
+                        showTargetNotice("The target assignments changed. Please drop the parameter again.");
                     repaint();
                     return;
-                }
-                if (existing == 0 && freeSlot < 0)
-                    freeSlot = slot;
+                default:
+                    if (requested > 0) showTargetNotice("The target assignments are invalid. No target was changed.");
+                    return;
             }
-            if (freeSlot >= 0)
-            {
-                setParameterActualValue(phases[static_cast<size_t>(freeSlot)], 0.0f);
-                setParameterActualValue(choices[static_cast<size_t>(freeSlot)],
-                                        static_cast<float>(requested));
-                setParameterActualValue(enabled[static_cast<size_t>(freeSlot)],
-                                        1.0f);
-            }
-            repaint();
         }
 
         void paint(juce::Graphics& graphics) override
@@ -1369,7 +1376,7 @@ public:
                      || dialBounds(visibleRow, true).contains(event.getPosition()))
                 return; // Empty corners are neither the knob nor the target row.
             else if (event.x >= getWidth() - 24)
-                setParameterActualValue(choices[static_cast<size_t>(slot)], 0.0f);
+                processor.removeSequencerTarget(bankIndex, slot);
             else
                 setParameterActualValue(enabled[static_cast<size_t>(slot)],
                                         enabledForSlot(slot) ? 0.0f : 1.0f);
@@ -1533,32 +1540,68 @@ public:
         }
 
     private:
+        void showTargetNotice(const juce::String& message)
+        {
+            openTargetDialog("Sequencer Targets", message, -1, {});
+        }
+
+        void confirmTargetMove(int choice, dca::targetOwnership::Location source)
+        {
+            const auto from = "SEQ " + juce::String(source.bank + 1);
+            const auto to = "SEQ " + juce::String(bankIndex + 1);
+            openTargetDialog("Move sequencer target?",
+                prismfx::sequencer::targetName(choice) + " is already assigned to " + from
+                    + ".\n\nWould you like to move it to " + to + "?", choice, source);
+        }
+
+        void openTargetDialog(const juce::String& title, const juce::String& message,
+                              int choice, dca::targetOwnership::Location source)
+        {
+            if (closingTargetList || targetDialog != nullptr) return;
+            // Anchor the dialog to the entire plugin GUI, not the TARGETS list.
+            auto* editor = findParentComponentOfClass<juce::AudioProcessorEditor>();
+            auto* anchor = editor != nullptr ? static_cast<juce::Component*>(editor)
+                                             : getTopLevelComponent();
+            targetDialog = std::make_unique<juce::AlertWindow>(title, message,
+                juce::AlertWindow::WarningIcon, anchor);
+            targetDialog->setLookAndFeel(&getLookAndFeel());
+            if (choice > 0)
+            {
+                targetDialog->addButton("Keep in SEQ " + juce::String(source.bank + 1), 0,
+                    juce::KeyPress(juce::KeyPress::escapeKey, 0, 0),
+                    juce::KeyPress(juce::KeyPress::returnKey, 0, 0));
+                targetDialog->addButton("Move to SEQ " + juce::String(bankIndex + 1), 1);
+            }
+            else
+                targetDialog->addButton("OK", 0, juce::KeyPress(juce::KeyPress::escapeKey, 0, 0),
+                    juce::KeyPress(juce::KeyPress::returnKey, 0, 0));
+            // Centre after the message and buttons have established the final size.
+            targetDialog->centreAroundComponent(anchor, targetDialog->getWidth(),
+                                               targetDialog->getHeight());
+            const juce::Component::SafePointer<TargetList> safeThis(this);
+            targetDialog->enterModalState(true, juce::ModalCallbackFunction::create(
+                [safeThis, choice, source](int result)
+                {
+                    auto* list = safeThis.getComponent();
+                    if (list == nullptr || list->closingTargetList || list->targetDialog == nullptr) return;
+                    list->targetDialog->setLookAndFeel(nullptr);
+                    list->targetDialog.reset();
+                    if (result == 1 && choice > 0)
+                    {
+                        if (!list->processor.commitSequencerTargetDrop(choice, list->bankIndex, source))
+                            list->showTargetNotice("The target assignments changed or the destination is full. No target was moved.");
+                        list->repaint();
+                    }
+                }), false);
+        }
+
         void randomiseTargets()
         {
-            juce::Random random;
-            const auto randomise = [&random](juce::RangedAudioParameter* parameter)
-            {
-                if (parameter == nullptr)
-                    return;
-                parameter->beginChangeGesture();
-                parameter->setValueNotifyingHost(random.nextFloat());
-                parameter->endChangeGesture();
-            };
-
-            for (int slot = 0; slot < prismfx::sequencer::targetSlotCount;
-                 ++slot)
-            {
-                const auto index = static_cast<size_t>(slot);
-                randomise(choices[index]);
-                randomise(enabled[index]);
-                randomise(depths[index]);
-            }
-
+            processor.randomiseSequencerTargets(bankIndex);
             firstVisibleRow = 0;
             repaint();
             if (showHelp != nullptr)
-                showHelp(
-                    "RANDOMISE TARGETS\nTarget assignments, enabled states and individual Depths were randomised.");
+                showHelp("RANDOMISE TARGETS\nTarget assignments, enabled states and individual Depths were randomised using unassigned parameters.");
         }
 
         juce::Rectangle<int> randomButtonBounds() const
@@ -1674,6 +1717,8 @@ public:
         int dragStartY = 0;
         float dialDragSensitivity = 120.0f;
         bool dragOver = false;
+        bool closingTargetList = false;
+        std::unique_ptr<juce::AlertWindow> targetDialog;
         int firstVisibleRow = 0;
         static constexpr int rowHeight = 20;
     };
@@ -1926,7 +1971,7 @@ public:
         waveformBox.setSelectedItemIndex(displayedWaveform, juce::dontSendNotification);
 
         directionBox.addItem("Bounce", 2);
-        directionBox.addItem("Loop", 1);
+        directionBox.addItem("Forward", 1);
         directionBox.addItem("Once", 6);
         directionBox.addItem("Played", 4);
         directionBox.addItem("Random", 5);
@@ -2922,7 +2967,7 @@ void PrismAudioProcessorEditor::LookAndFeel::drawComboBox(
     g.fillRoundedRectangle(bounds,radius);
     g.setColour(box.findColour(juce::ComboBox::outlineColourId));
     g.drawRoundedRectangle(bounds.reduced(0.5f),radius,1.0f);
-    const float x = static_cast<float>(width) - 9.0f, y = static_cast<float>(height) * 0.5f;
+    const float x = static_cast<float>(width) - 10.0f, y = static_cast<float>(height) * 0.5f;
     juce::Path chevron;
     chevron.startNewSubPath(x-5.5f,y-2.0f);
     chevron.lineTo(x,y+3.0f);
@@ -2941,6 +2986,22 @@ void PrismAudioProcessorEditor::LookAndFeel::positionComboBoxText(juce::ComboBox
     label.setBounds(2,1,juce::jmax(0,box.getWidth()-compactComboArrowSpace-2),juce::jmax(0,box.getHeight()-2));
     label.setBorderSize(juce::BorderSize<int>(0,1,0,1));
     label.setFont(getComboBoxFont(box));
+}
+
+void PrismAudioProcessorEditor::LookAndFeel::drawComboBoxTextWhenNothingSelected(
+    juce::Graphics& g, juce::ComboBox& box, juce::Label& label)
+{
+    // JUCE paints the empty caption in ComboBox coordinates, whereas a
+    // selected value is painted at the child label's actual origin.
+    if (box.getName() == "User Sequence"
+        && static_cast<bool>(box.getProperties().getWithDefault("compactClosedCombo", false)))
+    {
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.setOrigin(label.getX(), label.getY());
+        juce::LookAndFeel_V4::drawComboBoxTextWhenNothingSelected(g, box, label);
+        return;
+    }
+    juce::LookAndFeel_V4::drawComboBoxTextWhenNothingSelected(g, box, label);
 }
 
 void PrismAudioProcessorEditor::LookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label)

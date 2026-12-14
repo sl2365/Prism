@@ -58,9 +58,9 @@ inline const std::array<RoleInfo, count> roles {{
     {"effectBottom", "Right gradient bottom", juce::Colour(0xff1479b8).darker(0.25f).getARGB()},
     {"spectrumIn", "EQ spectrum IN", 0xff8d949e},
     {"spectrumOut", "EQ spectrum OUT", 0xff1479b8},
-    {"sequencer1", "Sequencer 1 colour", 0xff65cbb9},
-    {"sequencer2", "Sequencer 2 colour", 0xff8d9de0},
-    {"sequencer3", "Sequencer 3 colour", 0xffdb82af}
+    {"sequencer1", "Sequencer 1", 0xff65cbb9},
+    {"sequencer2", "Sequencer 2", 0xff8d9de0},
+    {"sequencer3", "Sequencer 3", 0xffdb82af}
 }};
 using Palette = std::array<std::uint32_t, count>;
 inline Palette factoryPalette() noexcept

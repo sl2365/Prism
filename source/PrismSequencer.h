@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "SequencerTargetOwnership.h"
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -247,6 +248,16 @@ inline juce::String targetParameterId(int slot, int bank = 0)
     return bankId("seqTarget" + juce::String(slot + 1), bank);
 }
 
+using TargetLayout = dca::targetOwnership::Layout<bankCount, targetSlotCount, targets.size()>;
+
+inline bool isTargetAssignmentId(const juce::String& id)
+{
+    const auto base = baseId(id);
+    if (!base.startsWith("seqTarget")) return false;
+    const auto number = base.substring(9);
+    return number.isNotEmpty() && number.containsOnly("0123456789");
+}
+
 inline juce::String targetEnabledParameterId(int slot, int bank = 0)
 {
     return bankId("seqTargetEnabled" + juce::String(slot + 1), bank);
@@ -289,8 +300,7 @@ inline float applyTargetDepth(float canonicalSequenceValue, bool,
     return 0.5f + (canonicalSequenceValue - 0.5f) * depth;
 }
 
-// Each bank publishes one sample per assigned destination. Duplicate slots within
-// a bank retain first-enabled-slot priority; across banks continuous offsets add.
+// Only the owning bank/slot may publish modulation for a destination.
 struct ModulationSample
 {
     float canonical = 0.5f, depth = 0.0f;
@@ -308,17 +318,13 @@ inline float modulatedNormalised(float base, const ModulationSample& sample) noe
 inline float combineModulation(float base, const std::array<ModulationFrame, bankCount>& frames,
                                int target) noexcept
 {
-    float result = base;
-    bool first = true;
     for (const auto& frame : frames)
     {
         const auto& sample = frame[static_cast<size_t>(target)];
-        if (!sample.assigned) continue;
-        const float value = modulatedNormalised(base, sample);
-        if (first) { result = value; first = false; }
-        else result += value - base;
+        if (sample.assigned)
+            return juce::jlimit(0.0f, 1.0f, modulatedNormalised(base, sample));
     }
-    return juce::jlimit(0.0f, 1.0f, result);
+    return juce::jlimit(0.0f, 1.0f, base);
 }
 inline double beatsForRate(int rateIndex) noexcept
 {

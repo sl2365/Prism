@@ -1,4 +1,20 @@
+## v1.22.15 — Centre empty USER selector caption
+
+- Align the empty USER placeholder to the selected-value label origin using a scoped graphics translation. Preserve native placeholder styling, selection behaviour, all control bounds, arrows, colours and audio processing. Update AGENTS.md. Static source and archive checks passed; Windows compilation and host visual verification pending. Resources excluded.
+
+## v1.22.14 — Dropdown spacing and label refinements
+
+- Move the compact ComboBox chevron 1 px left (centre 10 px from the right edge), preserving its size, stroke, 18 px text reservation and control bounds. Rename the Loop direction to Forward in the GUI and host parameter display without changing its index, menu item ID or timing. Remove the colour suffix from the three Sequencer Theme Editor titles only; preserve role keys and colours. Update AGENTS.md and README usage. Static source and ZIP integrity checks passed; Windows compilation and host visual verification pending. Resources excluded.
+
+## v1.22.13 — Centred sequencer target dialogs
+
+- Centre target-transfer confirmation and target notices on the full plugin editor after adding all buttons. Preserve existing modal lifecycle, transfer semantics and popup styling. No DSP, timing, assignment, preset/state or unrelated GUI changes. Static source and archive checks passed; Windows compilation and host visual verification pending. Resources excluded.
+
 # Changelog
+
+## v1.22.12 — Exclusive sequencer target ownership
+
+- Each parameter can belong to one slot across SEQ 1/2/3, even if disabled. Cross-bank drops ask Keep or Move; transfers retain Depth, Phase and enabled state, check capacity and current ownership again at confirmation, and clear the source before setting the destination. Same-bank drops are no-ops; full destinations leave assignments intact. Randomisation excludes targets owned by other banks and draws without replacement. Reject invalid/duplicate assignments in preset and host-state restoration; no legacy migration. Assignment-choice IDs remain saved but are structural (not automatable or MIDI-learnable); other parameters retain existing automation and IDs. Single-owner realtime frame evaluation prevents conflicting modulation. Preserve Gate independence, all timing, GUI geometry, colours and unrelated DSP. Extracted C++17 processor-method tests with mock JUCE parameter and state interfaces passed 3,072 transfer cases, 10,000 randomisation cases and 1,139 invalid-state cases per project. Windows build and host testing pending. Resources excluded.
 
 ## v1.22.11 — Unified sequencer playhead display timing
 

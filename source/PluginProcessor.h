@@ -89,6 +89,10 @@ public:
                  static_cast<int>((snapshot >> 18) & 63u) - 1 };
     }
     int assignedSequencerBank(int targetChoice) const noexcept;
+    dca::targetOwnership::DropPlan planSequencerTargetDrop(int targetChoice, int bank) const noexcept;
+    bool commitSequencerTargetDrop(int targetChoice, int bank, dca::targetOwnership::Location expectedOwner);
+    void randomiseSequencerTargets(int bank);
+    void removeSequencerTarget(int bank, int slot);
     juce::Colour sequencerColour(int bank) const noexcept
     { return prismTheme::colour(componentColours, prismTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
@@ -210,6 +214,9 @@ private:
     { return bank == 0 ? raw : extraBanks[static_cast<size_t>(bank - 1)]; }
 
     void bindParameterPointers();
+    prismfx::sequencer::TargetLayout sequencerTargetLayout() const noexcept;
+    static bool validateSequencerTargetState(const juce::ValueTree&);
+    void setSequencerTargetValue(const juce::String& id, float value);
     void setSavedParameterState(const juce::ValueTree&);
     static float load(const std::atomic<float>*) noexcept;
     bool isSequencerTargetAssigned(int targetChoice) const noexcept;
