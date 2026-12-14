@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.22.11 — Unified sequencer playhead display timing
+
+- Calculate SEQ 1/2/3 and Gate playhead markers using the final sample of the audio block and publish them together in the existing atomic snapshot. Each bank retains its own timing settings; Gate remains independent and shares SEQ 1 timing. Preserve block-rate modulation evaluation, sample-level gating, HOST SYNC, all layout, colours, parameter IDs and state formats. Extracted C++17 tests passed 8,064 four-marker boundary blocks, 1,536 routing/power cases, 256 host-synced 1/16 versus 1/16T and 31 versus 32 range changes followed by resynchronisation, and 1,185,921 packed marker combinations per project. Windows compilation and host visual verification pending. Resources excluded.
+
 ## v1.22.10 — Restore original Gate control colours
 
 - Limit the live Sequencer 1 accent to Gate step cells only. Restore the original SHORT/LONG rotary indicators, GATE adjustment arrows and Gate Mode radio LED colour rendering. Keep the unified disabled text shade, shared timing enablement, independent Gate, all geometry and processing unchanged. No separate Gate step swatch is needed because the cells follow Sequencer 1. Static source comparison and ZIP checks passed; Windows build and host visual verification pending. Resources excluded.

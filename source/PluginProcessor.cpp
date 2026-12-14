@@ -1085,7 +1085,7 @@ void PrismAudioProcessor::processBlock(
             60.0 * beatsPerStep * currentSampleRate);
         if (phraseTriggered)
             clock.freePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
-        double gatePhaseAtBlockStart = clock.freePhase;
+        double clockPhaseAtBlockStart = clock.freePhase;
         double sequencePhase = clock.freePhase
             + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
         if (clockEnabled && hostSync
@@ -1095,7 +1095,7 @@ void PrismAudioProcessor::processBlock(
                 if (std::isfinite(*ppq))
                 {
                     sequencePhase = *ppq / beatsPerStep;
-                    gatePhaseAtBlockStart = sequencePhase;
+                    clockPhaseAtBlockStart = sequencePhase;
                 }
         if (clockEnabled && (! onceMode || clock.onceRunning))
             clock.freePhase += static_cast<double>(sampleCount) * phaseIncrement;
@@ -1125,10 +1125,9 @@ void PrismAudioProcessor::processBlock(
             (onceBlockRunning && prismfx::sequencer::oncePhaseActive(sequencePhase, onceLength)));
         if (onceBlockRunning && clock.freePhase >= onceLength)
             clock.onceRunning = false;
-        int activeStep = -1;
         float canonical = onceMode ? 0.5f : 1.0f;
         if (sequenceActive)
-            canonical = prismfx::sequencer::evaluate(steps, sequencePhase, firstStep, lastStep, direction, attack, release, &activeStep);
+            canonical = prismfx::sequencer::evaluate(steps, sequencePhase, firstStep, lastStep, direction, attack, release);
         auto& frame = frames[static_cast<size_t>(bank)];
         if (sequenceActive)
             for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
@@ -1144,20 +1143,16 @@ void PrismAudioProcessor::processBlock(
                     value = prismfx::sequencer::evaluate(steps, prismfx::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, attack, release);
                 destination = { value, load(bankRaw.sequencerTargetDepth[slot]), true, bipolar, unipolarNegative };
             }
-        // Display SEQ 1 at the same final sample as Gate, independently of
-        // the block-rate modulation evaluation above. Other banks retain their markers.
+        // Display every bank at the final sample, like Gate, independently of
+        // the block-rate modulation evaluation. Each bank retains its own clock.
+        const double displayPhase = clockPhaseAtBlockStart
+            + static_cast<double>(sampleCount - 1) * phaseIncrement;
+        displaySteps[static_cast<size_t>(bank)] = sequenceEnabled && (! onceMode || (onceBlockRunning
+            && prismfx::sequencer::oncePhaseActive(displayPhase, onceLength)))
+            ? firstStep + prismfx::sequencer::positionForPhase(displayPhase, onceLength, direction).current
+            : -1;
         if (bank == 0)
-        {
-            const double displayPhase = gatePhaseAtBlockStart
-                + static_cast<double>(sampleCount - 1) * phaseIncrement;
-            activeStep = sequenceEnabled && (! onceMode || (onceBlockRunning
-                && prismfx::sequencer::oncePhaseActive(displayPhase, onceLength)))
-                ? firstStep + prismfx::sequencer::positionForPhase(displayPhase, onceLength, direction).current
-                : -1;
-        }
-        displaySteps[static_cast<size_t>(bank)] = activeStep;
-        if (bank == 0)
-            gateClock = { gateEnabled, onceMode, onceBlockRunning, gatePhaseAtBlockStart, phaseIncrement, onceLength, firstStep, lastStep, direction };
+            gateClock = { gateEnabled, onceMode, onceBlockRunning, clockPhaseAtBlockStart, phaseIncrement, onceLength, firstStep, lastStep, direction };
     }
     previousFrames = frames;
     for (size_t target = 1; target <= sequencerAnimatedNormalised.size(); ++target)
