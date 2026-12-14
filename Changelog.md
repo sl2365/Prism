@@ -1,0 +1,200 @@
+# Changelog
+
+## v1.22.10 — Restore original Gate control colours
+
+- Limit the live Sequencer 1 accent to Gate step cells only. Restore the original SHORT/LONG rotary indicators, GATE adjustment arrows and Gate Mode radio LED colour rendering. Keep the unified disabled text shade, shared timing enablement, independent Gate, all geometry and processing unchanged. No separate Gate step swatch is needed because the cells follow Sequencer 1. Static source comparison and ZIP checks passed; Windows build and host visual verification pending. Resources excluded.
+
+## v1.22.9 — Uniform sequencer dimming and SEQ 1 Gate colour
+
+- Use one theme-derived disabled text shade for all dimmed sequencer headings, values and step numbers, independently of geometry dimming. Include the master SEQ switch in bank control enablement. SEQ 1 timing controls are active if either its modulation or independent Gate is active; SEQ 2/3 timing follows its own bank.
+- Gate cells, SHORT/LONG indicators, Gate arrows and routing selection use the live SEQ 1 colour. Remove the redundant Gate colour swatch; existing extra theme attributes are ignored by the existing reader. Preserve the fixed polarity LED, all layout, Gate editability, routing, audio DSP, parameter IDs and host/preset schemas. Extracted C++17 control-enablement tests passed 768 state/transition cases per project; static source, geometry, MIDI ID and archive checks passed. Windows build and host visual verification pending. Resources excluded.
+
+## v1.22.8 — Fixed polarity LED alignment
+
+- Keep the LED and caption origin fixed in every polarity mode using the centred UNIPOLAR + layout as the reference. Shorter captions remain left-aligned beside the LED. Preserve the existing 8 px LED, hit test, ATT/REL geometry and all processing. Static source and geometry checks passed; Windows build and host visual verification pending. Resources excluded.
+
+## v1.22.7 — Polarity control alignment
+
+- Centre the full polarity LED and caption over the ATT/REL rotary pair in all three modes using the existing measured-width rendering and hit test. Preserve the 8 px LED, font, vertical position, knob geometry and all processing. Static geometry and source checks passed; Windows build and host visual verification pending. Resources excluded.
+
+## v1.22.6 — Gate control dimming and synchronized markers
+
+- Dim GATE nudge arrows/caption and SHORT/LONG knobs/labels to 48% only in Gate OFF; retain editing, automation, MIDI Learn and fully visible routing radios independently of modulation power.
+- Align SEQ 1 and Gate display positions to the final sample of each audio block, publishing all marker indices in one atomic snapshot read once per grid paint. Preserve other banks' timing, modulation evaluation, per-sample Gate processing, routing, layout and parameter IDs. Extracted C++17 timing and marker tests passed: 1,536 routing/power/direction/sample-rate cases, 8,064 boundary blocks, and 1,185,921 packed marker combinations. Source and archive checks passed. Windows build and host visual verification pending. Resources excluded.
+
+## v1.22.5 — Independent Gate sequencer
+
+- Gate Mode alone enables INPUT, EFFECT or OUTPUT gating; the SEQ master and all three bank LEDs affect modulation only. Keep SEQ 1 timing available with its modulation off, including MIDI-triggered ONCE and existing host sync. Skip disabled modulation calculations and Gate pattern processing when OFF.
+- Gate row dims only in OFF and has an independent active-step highlight. SEQ 1 timing controls stay editable. Preserve routing, parameter IDs, GUI geometry, effect DSP and all file schemas. Resources excluded. Windows build and host listening/GUI verification pending.
+
+## v1.22.4 — Sequencer layout and inactive step dimming
+
+- Translate the upper modulation controls and their headings/help bounds 36 px left, keeping their dimensions and relative spacing. Keep Gate knobs/mode, step grid, targets and lower controls fixed. Lower the three 8 px bank power LEDs by 1 px.
+- Restore 48% inactive modulation-grid opacity, independent of shared Gate opacity (driven by SEQ 1, master and Gate Mode; OFF always dims the row). Suppress stale active-step highlights while disabled; retain existing step editing and all DSP/parameter/theme schemas. Source and static layout checks only; Windows host verification pending. Resources excluded.
+
+## v1.22.3 — Vertical sequencer bank selectors
+
+- Stack SEQ 1/2/3 selectors vertically with 10.5 px bold captions matching knob headers. Replace the selected-bank ON control with three independent unlabelled 8 px green power LEDs to the left of the radio options. Separate circular hit areas and MIDI Learn targets; each is bound to its existing bank enable parameter.
+- Preserve all other layout, sequencer algorithms, gate behaviour, parameter and theme schemas. Source and geometry checks only; Windows compilation and actual host interaction remain unverified. Resources excluded.
+
+## v1.22.2 — Three sequencers and global colours
+
+- Add three independent modulation banks, shared SEQ 1 gate, per-target phase, Sine defaults, ATT/REL captions, and four global theme colours. Preserve the 554 px step grid and 138 px target area. Remove preset HSL controls and lock.
+- Expanded parameter and colour schemas; older development presets, states and themes are not migrated. See AGENTS.md for the shared standard. Full Windows compilation and host verification pending.
+
+## v1.22.1 — Per-target phase
+
+- Add a matching 16 px right-hand Phase dial to each target row; the left dial remains Depth. Phase is 0–360 degrees (zero/full turn equivalent), independently saved and automatable with MIDI Learn, Init/saved resets and Shift fine control. Sample each assigned target at its phase-shifted position in the shared sequence; self-modulated sequencer controls use the previous block’s target-specific sample. Preserve the original evaluation at 0 degrees, shared gate clock, direction, and attack/release. Once never wraps or retriggers.
+- Widen TARGETS by 20 px (118 to 138 px), shift the entire 554 px grid 16 px left, and reduce the grid/targets gap from 10 to 6 px. Keep every step width and target text width; compact the left-hand controls. Upper sequencer and GUI dimensions unchanged.
+- State schema 13; earlier development presets/states are not migrated. User sequence step/gate files retain their current format. Reset phase on new assignment or explicit point deletion.
+- Standalone C++17 sequencer-header tests with minimal JUCE utility stubs: 186,000 exact zero/full-turn comparisons, 93,000 phase-offset comparisons, 11,296 one-shot end holds, 32 quadrature sine samples, 16 distinct phase IDs; ASan/UBSan passed. Source/geometry/archive checks passed. Full Windows build, host interactions, listening and CPU measurements remain unverified. Resources excluded.
+
+## v1.22.0 — Transient and sustain EQ
+
+- Begin the requested v1.22.0 version series; future updates increment the final component. Preserve previous version history.
+- Allow manual point popup dragging across the entire EQ panel (818 × 220 logical pixels), including graph margins, keyboard and bottom labels. Automatic placement remains above the keyboard; popup dimensions and controls unchanged.
+- Add saved, automatable per-point Signal part choice: All, Transient, Sustain. All preserves the original processing exactly. A frequency-selective, channel-aware pre-EQ detector compares fast and slow envelopes and applies complementary smoothed weights to the filter's wet-minus-dry correction. No look-ahead or extra latency; this is adaptive EQ, not exact source separation. All eight shapes work with the existing sequencer, Dynamic EQ and sidechain; transient detection always uses main input. Kill smoothly overrides weighting, and point bypass takes precedence. Graph renders the approximate frozen-weight complex transfer, with static handles. New detectors sleep in All mode after transitions. State schema 12, no migration of development states.
+- Standalone validation: 819,200 sample-exact stereo pairs in All mode against v0.1.21, 2,910,750 complementary samples, 75 attack/sustain cases, 128,000 randomized transition samples, ASan/UBSan pass. 180,000 weighted response checks and 42,804 simulated popup geometry checks; source and archive integrity checks. Windows VST3 build, actual host rendering, listening and CPU measurement remain unverified. Resources excluded.
+
+## v0.1.21 — External sidechain and compact point controls
+
+- Reduce standard/Tilt popup widths from 244/308 to 234/295 px. Reduce main rotary column pitch from 64 to 61 px and dynamic pitch from 58 to 55 px; preserve control heights and rotary diameter. Retain full dropdown widths; reflow the title/header. Default popup placement remains above the keyboard, while manual placement may extend over it. Remove the duplicate AGC abbreviation from the full-name tooltip.
+- Add an optional disabled-by-default mono/stereo Sidechain input bus and per-point saved, automatable Internal/External detector choice via the point menu. Keep main input/output channel counts separate from the sidechain, including host bypass and spectrum taps; do not clear or mix input-only channels. Silent/disabled sidechain supplies silence, not a main-input fallback. Source changes reset detector history. State schema 11; no development-state migration.
+- Standalone validation: 409,600 sample-exact internal detector stereo pairs, 105 detector source/routing/release cases across 8–192 kHz, ASan/UBSan pass. Static geometry and unchanged-source checks pass. Windows VST3 build, actual host bus negotiation/routing, GUI text fit, listening and CPU measurement pending. Resources excluded.
+
+## v0.1.20 — Independent moving Tilt orientation
+
+- Preserve the original GAIN label, parameter and exact two-section shelf path at TILT 100%. New independent orientation -100% to 100%, moving two opposite fixed-gain regions across one another via paired shelves; the combined response cancels at overlap. No orientation-dependent scaling of GAIN.
+- Tilt-only fourth rotary and draggable heading; popup width 308 px only for Tilt. Saved, automatable, MIDI Learn and 16 additional independent sequencer destinations; original target choices unchanged. Dynamic gain and channel modes pass orientation through to the shared graph/audio design. Kill override and point deletion/reset integrated. State schema 10.
+- Standalone validation: 6,160 filter design/stability cases, 286,720 stereo pairs identical to original Tilt at 100%, 84 measured responses, 640,000 dynamic sweep pairs, 614,400 extreme transition pairs (finite, high peaks possible), ASan/UBSan on design/default/sweep tests. Windows build, host visuals, listening and CPU measurements pending. Resources excluded.
+
+## v0.1.19 — Restore original Tilt controls
+
+- Revert the v0.1.18 contextual TILT label/help change. Restore the original GAIN label and behaviour from v0.1.17. The original opposing-shelf Tilt DSP is unchanged. Independent moving peak/dip orientation remains a design proposal, not implemented in this build.
+- No parameter, preset, sequencer or layout changes. Resources excluded. Windows build and host verification pending.
+
+## v0.1.17 — Connected modulation guides
+
+- Replace separate sequencer and Dynamic EQ indicators with one straight line from the base handle to the fully effective frequency and gain, using the same clamped dynamic gain as the response curve. Keep the numbered handle and hit testing fixed; Q-only changes do not move the handle.
+- Always draw displacement guides, independent of saved graph visibility; remove the obsolete optional guide menu item. Other graph display flags remain independent. No DSP, parameters, sequencer or layout changes. Resources excluded; Windows build and host visuals require verification.
+
+## v0.1.16 — Fixed EQ handles and master layout
+
+- Restore exact Template MIX/OUT and padlock geometry; place AGC beneath OUT and its live correction readout below AGC.
+- Keep numbered EQ handles, hit testing and popup placement at base frequency/gain during sequencer modulation. Effective FREQ/GAIN/Q continue driving response curves, keyboard and solo visuals, including during direct edits. Modulation displacement lines and small endpoint dots are enabled by default; existing saved visibility preferences are retained. Dynamic EQ guide begins at the effective sequenced position.
+- Rename AGC gain limit locals to avoid MSVC C4459 shadowing; arithmetic and all audio processing unchanged. Parameter and preset schema unchanged; Resources excluded. Windows host build and visuals require verification.
+
+## v0.1.15 — Automatic gain compensation
+
+- Optional AGC button above MIX and live correction beneath OUT. Stereo-linked wet/input RMS matching with 100 ms windows, 400 ms power averaging, 750 ms gain smoothing and ±12 dB limits; hold during Kill/solo, ignore attenuated input-gate samples, hold during quiet input or near-zero wet output. Apply before solo/MIX/OUT, retain filter algorithms and sequencer. Off by default; 20 ms return to unity on disable; reset estimates on prepare/bypass/state replacement. No audio-thread allocations.
+- Saved automatable parameter, MIDI Learn; schema 9, no migration of development presets/states. No graph or control geometry changes apart from AGC controls. Resources excluded.
+- Standalone C++17 tests at 8/44.1/48/96/192 kHz: 90 gain ratio cases, 270 hold checks, 25 measured Bell cases, 163,840 sample-exact disabled stereo pairs, five block partition tests and linked stereo test; strict compiler warnings and ASan/UBSan passed. Windows JUCE build, host listening/GUI and CPU measurements unverified.
+
+## v0.1.14 — Dynamic EQ
+
+- Independent optional Dynamic EQ for Bell, Low Shelf, High Shelf and Tilt; pre-EQ frequency-selective peak detector follows point frequency, Q and channel mode. Signed gain range above threshold, attack/release, 32-sample control updates and existing EQ smoothing. Kill/bypass override dynamics; inactive detectors sleep.
+- Right-click point to toggle Dynamic EQ; contextual second knob row, same width, 138 px height only for dynamic points. Curve and coloured gain-target guide update without moving the base point. Saved and automatable controls, MIDI Learn for four rotaries; existing sequencer destinations unchanged.
+- Schema 8, no development migration. Standalone test: 204,800 exact static stereo sample pairs, 52 dynamic response/selectivity/release cases, 409,600 finite transition pairs; ASan/UBSan passed. Windows host build, GUI, listening and CPU unverified. Resources excluded.
+
+## v0.1.13 — Momentary/Toggle Kill, multi-point editing and spectrum freeze
+
+- Trigger assigned Kill switches on mouse-down; global 8 px M/T LED to the left of Kill 1 selects temporary mouse-held Momentary or latched Toggle (default). Keep the six 41 × 26 px switches, 5 px gaps and shared preset positions; reserve 304 px for logo instead of 320 px. Entering M clears latched states. Held state is transient, lock-free, cleared on mouse-up/hide/close/state restore and checked for lost releases. Existing MIDI, automation, sequencer targets and binary modulation math retained. Save mode in DAW state only.
+- Remove Delete point from graph context menu; retain popup bin. Ctrl-click toggles selection; group FREQ/GAIN drag and proportional Q wheel use shared movement limits, existing parameter gestures and Shift fine adjustment. Keep point popup editing individual.
+- Freeze spectrum from graph/point menu, with FROZEN legend; hold last analysis, disable capture and FFT until released, restart fresh. No audio freeze or EQ filter changes.
+- Parameter/preset schema unchanged. Standalone tests and static checks; Windows compilation, host interaction and CPU measurements unverified. Resources excluded.
+
+## v0.1.12 — Rotary hit areas, movable point popup and graph visibility
+
+- Use shared painted-ring geometry for native rotary hit tests and MIDI Learn outlines. Preserve typed readouts, native gestures, fine adjustment and resets; leave linear sliders unchanged. The sequencer target-depth circle excludes its unpainted corners.
+- Drag the POINT title to move the contextual popup within the graph above the keyboard; retain its manual position while the same selection remains open, reset on selection change/close. No popup dimensions or graph layout changes.
+- Add ten independent graph display options and reset in the graph/point context menus. Existing visible layers default on; optional modulation position guides default off. Save visibility in DAW instance state only. Disable spectrum capture and FFT when both traces are hidden; skip response cache rebuilding while both curve layers are hidden. No DSP, parameter schema or preset changes.
+- Static source, geometry and archive checks. Windows JUCE compilation, host mouse behaviour, state persistence and CPU measurements remain unverified. Resources excluded.
+
+## v0.1.11 — Solo region overlay and warning fix
+
+- Rename the local channel captions array to avoid MSVC C4458 member shadowing in PrismEQPointPanel.h (reported by both translation units).
+- Draw a translucent point-coloured solo response and outline using the existing unity-peak band-pass design and effective FREQ/Q. Include the exact centre in the sampled response; clip the graph, keep normal EQ curves and keyboard visible, and cache the overlay separately from spectrum repaints. No overlay when solo is inactive or when auditioning Side in mono.
+- No DSP, parameter schema, sequencer or layout changes. Standalone response and source checks; Windows build and host appearance remain unverified. Resources excluded.
+
+## v0.1.10 — Compact popup, band solo and note snapping
+
+- Restore 244 × 80 px popup, replace channel dropdown with 18 × 18 px ST/L/R/M/S button at lower left, move red bin to lower right aligned with close, and add a headphones solo button below close. All six icon buttons retain 4 px edge insets and matching size. Knob height, rotary diameter, graph, keyboard and header dimensions unchanged; narrower knob bounds/readouts fit the compact layout. Channel menu uses existing parameter IDs, sorted choices, automation gestures and MIDI Learn.
+- Add a temporary unity-peak band-pass audition branch using the same stable SVF design and effective FREQ/Q, following the selected channel mode and sequencer modulation. Normal EQ continues uninterrupted; 20 ms crossfade, no allocations, filter sleeps when inactive. Audition is cleared on point selection change, popup dismissal/deletion, editor hiding/closure or state/preset load. MIX/OUT, gating and bypass still apply. Graph retains normal target curves with a SOLO P# indicator. No saved solo parameter.
+- Optional Snap to Note in graph/point context menus, nearest equal-tempered note within the available range, on point creation and horizontal graph dragging only. Off by default; live-instance setting only. No quantisation of direct knobs, automation or sequencer. No parameter or preset schema changes.
+- Standalone C++17 ASan/UBSan tests passed 640,000 idle-solo sample-exact comparisons, 180 measured audition responses (max error 0.000014 dB), 50 mono/stereo routing cases, 100 exact post-release samples, 1,280,000 random transition samples and 100,005 note snap checks at 8/44.1/48/96/192 kHz. Static layout and archive checks; Windows JUCE compilation, host visuals/listening and measured CPU remain unverified. Resources excluded.
+
+## v0.1.9 — Bottom-aligned popup and channel modes
+
+- Anchor point popup 4 px above the keyboard, with its previous point-relative horizontal placement and dismissal/drag behaviour. Add a shared-style channel dropdown; widen the popup from 244 to 316 px, retain 80 px height, icon dimensions and knob drawing size. Graph, keyboard, header and sequencer geometry unchanged.
+- Each point has a saved, host-automatable and MIDI Learn Stereo/Left/Right/Mid/Side choice (default Stereo). Clear its MIDI mapping on deletion and reset the mode on point creation. All filter types, slopes, Kill and sequenced FREQ/GAIN/Q follow that routing. Mono: all modes except Side operate on the available channel; Side has no effect. State schema 7; no old development-state migration. Existing sequencer destinations unchanged.
+- Keep the existing filter core unchanged; route in L/R or M/S bases using 20 ms mode crossfades, no audio-thread allocation, and reset the unused basis after its route fades. All-Stereo processing retains the original direct path. For selective filters, show labelled L/R and/or M/S combined power-response traces from a complex 2 x 2 cascade transfer, accounting for phase and order. All-Stereo response rendering remains as before.
+- Standalone C++17 ASan/UBSan tests: 640,000 sample-exact Stereo comparisons against v0.1.8, 102,400 mono comparisons, 163,840 unaffected-channel/component checks, 400 measured mixed-mode cascade responses (maximum error below 0.000001 dB), and 640,000 finite random transition samples at 8/44.1/48/96/192 kHz. Static popup geometry and ZIP checks; actual Windows JUCE compilation, host visuals/listening and CPU measurements remain unverified. Resources excluded.
+
+## v0.1.8 — Taller EQ and compact dropdowns
+
+- Match the point type and slope arrows to the existing yellow/theme indicator colour without changing their background or outline. Use a shared 18 px right-hand arrow reservation and reduced text insets for all five compact dropdowns, retaining native menu behaviour and existing closed-box font sizing. Widen the popup and type box by 8 px to accommodate longer filter names, retaining slope width and all knob sizes.
+- Increase the main surround and graph height by 50 px; graph panel 818 × 220, actual plot 766 × 190. Maintain the 30 px piano keyboard, equal 26 px side margins, unchanged header/Kill controls and sequencer internal geometry. Expanded/collapsed heights 580/326; centre the MIX/OUT controls in their taller panel; extend the preset browser and move the footer and sequencer down by 50 px. Artwork/gradient span 910 × 520; retain local Resources.
+- Extend gain-capable point parameter range, graph scale, filter-design clamps and modulation mapping to ±36 dB with unchanged 0.01 dB increment. State schema 6; no migration of earlier development state. Master OUT, filter algorithms, filter types/slopes and sequencer implementation unchanged. Extreme overlapping boosts can produce very high output levels.
+- Standalone C++17 ASan/UBSan tests passed 20,000 design/pole checks (12,000 exact comparisons at old gain settings), 160 measured audio/curve cases (maximum error below 0.00005 dB) and 640,000 randomized transition samples at 8/44.1/48/96/192 kHz. Static geometry and ZIP checks; Windows JUCE build and host visual/audio checks remain unverified.
+
+## v0.1.7 — Filter types, slopes and popup alignment
+
+- Six 41 × 26 px top-bar Kill switches with exact 5 px gaps; retain the 320 px logo reservation, preset layout and full EQ plot. Box the 8 px point LED in the same 18 × 18 px button as close/delete, with a consistent 4 px outer inset; add the K assignment button 4 px below the LED. Full boxed LED hit area and MIDI outline. Retain popup size, knob geometry and keyboard.
+- Add Low Shelf, High Shelf, Low Cut, High Cut, Notch, Band Pass and Tilt to Bell. Cut slopes 6/12/24/36/48 dB/octave. Type and slope are independent saved, host-automatable and MIDI Learn parameters; stable menu IDs and existing shared wheel stepping. Gain disabled for non-gain filters; Q disabled for first-order cuts unless killed. New point defaults remain Bell, slope 12. State schema 5; no old development migration. Existing sequencer targets unchanged.
+- Use common filter design for graph and audio; new types use topology-preserving state-variable realization and cascaded sections with 20 ms smoothing. Legacy Bell/Notch Kill path retained for Bell points; Kill overrides any type and restores its original settings on release. Inactive sections sleep.
+- Standalone C++17 tests passed 15,000 filter-design/pole and transfer-reconstruction cases, 200 measured audio-vs-curve cases, 655,360 exact legacy Bell/Kill samples and 1,280,000 randomised transition samples at 8/44.1/48/96/192 kHz, including ASan/UBSan. Actual Windows JUCE compilation, GUI, listening and CPU measurements remain unverified. Resources excluded.
+
+## v0.1.6 — Top-bar Kill layout and spectrum theme colours
+
+- Move all six Kill switches into the top bar with compact 43 × 26 px two-line buttons and the existing :: drag handle. Reserve 320 × 43 px for logo artwork; retain fitted hit bounds and shared preset/header positions. Hide switches in preset-browser mode. Restore the original 12 px plot top margin (18 px regained) and use equal 26 px plot side margins. Keep popup clear of the legend and keyboard.
+- Add independent EQ spectrum IN and EQ spectrum OUT theme roles, with previous factory trace colours retained. Apply to legends, fills and strokes directly; keep axis text independent. Theme format now requires 42 roles, without old development-theme migration. No parameter or sound-preset schema changes.
+- DSP, processor, sequencer, analyser engine and point controls unchanged. Static layout/wiring and archive checks; Windows compilation and actual host appearance remain unverified. Resources excluded.
+
+## v0.1.5 — Assignable Kill switches and popup refinements
+
+- Separate 18 × 18 grey close X and red delete-bin button at the lower left; 8 px plain status LED with matching circular hit/MIDI outline. Retain knob size and draggable labels. Widen popup by 22 px for the bin gutter.
+- Six saved and automatable Kill switch/point assignment pairs; assign from point or switch menu, toggle manually, MIDI Learn or drag the adjacent :: to the sequencer. Six new destinations (64 total, still 16 concurrent). Deletion unassigns the point; independent switch routing remains reusable. State schema 4; no development-state migration.
+- Dedicated second-order notch replaces the selected bell while Kill is active, including zero-gain points. Uses effective frequency and Q, existing 20 ms transitions, and no additional per-sample filter or audio-thread allocation. Bypass takes precedence. Duplicate assignments OR together. Normal bell coefficient implementation unchanged. Graph caches effective notch/combined response including narrow notch centres. Allocate top row inside existing graph; plot top moves from y=12 to y=30, keyboard/bottom edge and main panel dimensions unchanged.
+- Standalone C++17 tests passed 175 notch response/stability cases, 60 measured bell/notch/restore/bypass segments, 384,000 exact unchanged normal samples, 1,280,000 randomized transition samples, 1,444 assignment and 808 binary modulation cases at 8/44.1/48/96/192 kHz, including ASan/UBSan. Windows JUCE build, in-host listening, visual and CPU checks remain unverified. Resources excluded.
+
+## v0.1.4 — Input and output spectrum analysers
+
+- Add paired input/output spectrum taps before and after the existing audio processing, including native host bypass callbacks when supplied. Preserve the entire EQ, MIX/OUT, gating, MIDI capture and sequencer arithmetic. Use a preallocated lock-free single-producer/single-consumer block ring; skip capture when the graph is not showing. Dropped blocks and stream/session changes invalidate discontinuous or stale FFT history.
+- Editor-only adaptive 8192/16384/32768-sample Hann FFTs, stereo mean power without phase cancellation, calibrated bin-centred sine amplitude, peak-preserving logarithmic display and falling release. IN uses the shared control-label colour; OUT uses the effect accent. Independent right-hand dBFS labels; EQ gain axis, keyboard, points and popup geometry unchanged. Fade when processing stops.
+- Cache EQ response paths, rebuilding only for changed point snapshots, sample rate or graph geometry. Retain state schema 3 and the existing 40 theme roles; no new dependencies. Graph visibility choices are deferred to their planned stage.
+- Standalone C++17 harness passed 120 tone/EQ amplitude cases at 8/44.1/48/96/192 kHz, mono and opposite-phase stereo, overflow/gap/session/idle/silence/nonfinite checks and concurrent coherent frame publication (over 2 million frames in the ASan/UBSan run). Windows JUCE compilation, actual host rendering and CPU profiling remain unverified. Resources excluded.
+
+## v0.1.3 — Compact popup, piano keyboard and point modulation
+
+- Match sequencer rotary drawing size and retain a wider value readout; reduce popup to 214 × 80 px. Replace DELETE with an 18 × 18 red X. Reuse the shared draggable heading renderer and drag payload for :: FREQ, :: GAIN and :: Q.
+- Add 48 independent point-specific sequencer destinations, retaining 16 simultaneous slots and existing shared destinations. Modulate block-rate point values non-destructively through the existing sequencer mapping and 20 ms EQ coefficient/enable ramps. Clear point assignments on explicit deletion. State schema 3; no development-state migration.
+- Add 30 px dimmed equal-tempered keyboard embedded in the graph, with per-point colour, selected/bypassed intensities, shared-note highlights and block-rate modulated frequency tracking. Keep original graph bounds and coordinate mapping. The graph shows modulated target responses rather than instantaneous ramped coefficients.
+- Bell coefficient/filter implementation, shared rotary interactions, sequence evaluation and Resources unchanged. Standalone C++17 harness using the production keyboard helper, target table, extracted modulation method and EQ band implementation passed 100,001 keyboard alignment checks, 48 target identities, 43,632 modulation combinations, unassigned-target isolation and 204,800 finite modulated 16-band cascade samples at 44.1/48/96/192 kHz under ASan/UBSan. Static popup placement checks passed 108,288 positions. Windows JUCE build, visual and host checks pending.
+
+## v0.1.2 — Floating point controls
+
+- Add one reusable contextual panel with coloured point ID, BELL type readout, FREQ/GAIN/Q rotaries, power LED and DELETE. Select a point to display it; click elsewhere to dismiss. Hide during graph drags and reposition on release, with stable controls during knob edits.
+- Bind the panel directly to the selected point's existing parameters; retain host gestures, typed values, shared Shift precision and saved/factory reset behaviour. Bipolar gain arc originates at zero; no positive sign in readouts.
+- MIDI Learn for selected point frequency, gain, Q and bypass; explicit deletion clears that slot's mappings. Resolve rotary/heading/value help through the owning control. Reuse the existing rotary interaction implementation without changing its behaviour.
+- Processor, EQ DSP, sequencer and parameter schema unchanged. Other filter types, point sequencer assignments and keyboard remain deferred. Resources excluded.
+- Static wiring, layout, baseline comparison and ZIP checks only; Windows JUCE build and host GUI/automation remain to be verified.
+
+## v0.1.1 — Interactive core EQ
+
+- Replace the inherited distortion and example panels with an 818 × 170 px EQ graph; preserve MIX/OUT panel and all shared header/sequencer geometry.
+- 16 independent saved, host-automatable bell point slots: Created, Bypass, Frequency, Gain and Q. Double-click to create/reset, drag X/Y, wheel Q, Shift fine adjustment, middle-click bypass and right-click deletion/reset.
+- Logarithmic frequency axis, individual coloured response curves and combined wet EQ curve using the same RBJ bell coefficient calculation as the processor.
+- Double precision biquads, 20 ms coefficient and enable ramps, inactive/zero-gain band sleep, no audio-thread allocation; mono/stereo.
+- Default MIX fully wet, OUT unity. Remove obsolete distortion target and renumber unreleased shared sequencer choices; schema 2 without foundation-state migration. Point-specific modulation and MIDI Learn GUI controls are deferred.
+- Randomise existing point values and output; update theme role captions, build checks and documentation. Resources excluded.
+- Standalone C++17 DSP checks at 44.1/48/96/192 kHz passed: 640 response/stability checks, measured boost/cut, neutral and bypass identity, channel isolation, 1.28 million randomized transition samples and a 16-band cascade. AddressSanitizer/UBSan passed. Windows JUCE compilation, actual host GUI, listening and CPU measurement remain unverified.
+
+## v0.1.0 — Initial project foundation
+
+- Forked the supplied Template v0.1.57 without changing inherited DSP, shared control behaviour, sequencer calculations or GUI layout.
+- Independent Prism product/target, `sl23` manufacturer, `prsm` plugin code, `com.sl23.prism` bundle ID and VST3 Fx EQ category.
+- Independent `PrismParameters` and `PrismSequence` tags, state schema 1, `.prismpreset` and `.prismseq` extensions, and `prism-sequencer-target:` drag prefix.
+- Renamed internal classes, namespaces and effect-specific source filenames consistently.
+- Portable `Prism_Data`, Prism build target and `dist/Prism.vst3` output.
+- Initial placeholder PNG logo and JPEG background; future source ZIPs must exclude Resources.
+- EQ engine, interactive graph, keyboard, spectrum and Kill switches are deferred to later stages.
