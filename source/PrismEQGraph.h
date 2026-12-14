@@ -27,6 +27,36 @@ public:
         killMode.setTooltip("KILL MODE | M: hold to reject; T: latch on press. Sequencer operation is unchanged.");
         killMode.onClick = [this] { changeKillMode(); };
         killHeader.addAndMakeVisible(killMode);
+        invertEnabled = p.parameters.getParameter("killInvertEnabled");
+        invertToggle = p.parameters.getParameter("killInvertToggle");
+        invertButton.invertStyle = true;
+        invertButton.setButtonText("INV");
+        invertButton.setName("Kill Invert");
+        invertButton.setTooltip("INV | Reverse the effective states of all assigned Kill switches.");
+        invertButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        invertButton.setClickingTogglesState(false);
+        invertButton.getProperties().set("standardTextButton", true);
+        invertButton.getProperties().set("yellowActive", true);
+        invertButton.getProperties().set("hasSequencerPower", true);
+        invertButton.getProperties().set("hasInvertMode", true);
+        invertButton.getProperties().set("midiLearnId", "killInvertEnabled");
+        invertButton.onPress = [this] { pressInvert(); };
+        invertButton.onRelease = [this] { processor.setKillInvertHeld(false); refresh(); };
+        invertButton.onClick = [this] { if (read(invertToggle)>=0.5f) pressInvert(); };
+        killHeader.addAndMakeVisible(invertButton);
+        invertMode.setName("Kill Invert mode");
+        invertMode.setClickingTogglesState(false);
+        invertMode.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        invertMode.setTooltip("INV MODE | M: hold to invert; T: latch on press. Independent of Kill mode.");
+        invertMode.getProperties().set("midiLearnId", "killInvertToggle");
+        invertMode.onClick = [this] { changeInvertMode(); };
+        invertButton.addAndMakeVisible(invertMode);
+        invertDrag.dragHandleOnly = true;
+        invertDrag.setFont(juce::Font(juce::FontOptions(10.5f,juce::Font::bold)));
+        invertDrag.setJustificationType(juce::Justification::centred);
+        invertDrag.setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+        invertDrag.parameterIdProvider = [] { return juce::String("killInvertEnabled"); };
+        invertButton.addAndMakeVisible(invertDrag);
         for (int i = 0; i < prismEq::killCount; ++i)
         {
             auto& k = kills[static_cast<size_t>(i)];
@@ -50,13 +80,13 @@ public:
         addChildComponent(pointPanel);
         refresh();
     }
-    ~PrismEQGraph() override { processor.clearHeldKills(); processor.setSoloPoint(-1); processor.spectrumCapture().setEnabled(false); endDrag(); }
+    ~PrismEQGraph() override { processor.clearHeldPerformanceControls(); processor.setSoloPoint(-1); processor.spectrumCapture().setEnabled(false); endDrag(); }
     void updateSpectrum()
     {
         auto& capture = processor.spectrumCapture();
         const bool showing = isShowing();
         // Recover even if the host steals the mouse capture during a hold.
-        if (!showing || !juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown()) processor.clearHeldKills();
+        if (!showing || !juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown()) processor.clearHeldPerformanceControls();
         if (spectrumFrozen && frozenRate != processor.getEqSampleRate()) spectrumFrozen=false;
         const bool analyse = showing && !spectrumFrozen && (processor.graphDisplay() & (PrismAudioProcessor::spectrumIn | PrismAudioProcessor::spectrumOut)) != 0;
         capture.setEnabled(analyse);
@@ -120,7 +150,6 @@ public:
         }
         if (selected >= 0) {
             const auto& point = snapshots[static_cast<size_t>(selected)];
-            if(point.type==prismEq::FilterType::kill && processor.getSoloPoint()==selected) processor.setSoloPoint(-1);
             const bool heightChanged=pointPanel.setDynamicVisible(point.dynamic);
             const bool widthChanged=pointPanel.refreshFilterControls(point.type,point.slope,point.killed);
             if (heightChanged || widthChanged) placePanel();
@@ -140,6 +169,8 @@ public:
     {
         if (const auto help = pointPanel.helpForComponent(component); help.isNotEmpty()) return help;
         if (component == &killMode) return killMode.getTooltip();
+        if (component == &invertMode) return invertMode.getTooltip();
+        if (component == &invertButton || component == &invertDrag) return invertButton.getTooltip();
         for (auto& k : kills)
             if (component == &k.button || component == &k.drag) return k.button.getTooltip();
         return getTooltip();
@@ -151,7 +182,12 @@ public:
     {
         constexpr int pitch = 46, buttonWidth = 41, height = 26;
         constexpr int modeSpace=21;
-        killHeader.setBounds(283, 13, modeSpace+pitch*(prismEq::killCount-1)+buttonWidth, height);
+        constexpr int invertWidth=46, gap=5;
+        constexpr int killWidth=modeSpace+pitch*(prismEq::killCount-1)+buttonWidth;
+        killHeader.setBounds(283-invertWidth-gap, 13, killWidth+gap+invertWidth, height);
+        invertButton.setBounds(killWidth+gap,0,invertWidth,height);
+        invertMode.setBounds(2,3,16,20);
+        invertDrag.setBounds(25,15,12,10);
         killMode.setBounds(0,0,16,height);
         for (int i = 0; i < prismEq::killCount; ++i)
         {
@@ -163,7 +199,7 @@ public:
     }
     void visibilityChanged() override
     {
-        if (!isShowing()) processor.clearHeldKills();
+        if (!isShowing()) processor.clearHeldPerformanceControls();
     }
     void resized() override
     {
@@ -510,6 +546,7 @@ private:
     {
     public:
         std::function<void()> onMenu, onPress, onRelease;
+        bool invertStyle = false;
         void mouseDown(const juce::MouseEvent& e) override
         {
             if (e.mods.isPopupMenu()) { if (onMenu) onMenu(); return; }
@@ -522,6 +559,7 @@ private:
         }
         void paintButton(juce::Graphics& g, bool hovered, bool pressed) override
         {
+            if (invertStyle) { getLookAndFeel().drawToggleButton(g,*this,hovered,pressed); return; }
             const auto r = getLocalBounds().toFloat().reduced(0.5f);
             const auto colour = getToggleState() ? juce::Colour(0xffd96b72) : pointInk;
             g.setColour(prismTheme::ink(*this, juce::Colour(0xff24282e)));
@@ -539,23 +577,30 @@ private:
     private:
         bool pressedByMouse = false;
     };
-    class KillModeButton final : public juce::ToggleButton
+    class PerformanceModeButton final : public juce::ToggleButton
     {
     public:
         void paintButton(juce::Graphics& g, bool hovered, bool) override
         {
             const auto& palette=prismTheme::getPalette(getLookAndFeel());
-            g.setFont(juce::FontOptions(10.5f,juce::Font::bold));
-            g.setColour(prismTheme::colour(palette,prismTheme::text));
-            g.drawText(getToggleState()?"T":"M",0,0,getWidth(),12,juce::Justification::centred);
-            const juce::Rectangle<float> led(static_cast<float>(getWidth())*0.5f-4.0f,15.0f,8.0f,8.0f);
-            g.setColour(prismTheme::colour(palette,getToggleState()?prismTheme::active:prismTheme::knob)); g.fillEllipse(led);
+            const bool lit=getToggleState();
+            const auto led=juce::Rectangle<float>(14.0f,14.0f).withCentre(getLocalBounds().toFloat().getCentre());
+            const auto fill=prismTheme::colour(palette,lit?prismTheme::active:prismTheme::knob);
+            g.setColour(fill); g.fillEllipse(led);
             g.setColour(prismTheme::colour(palette,prismTheme::headerBorder).withAlpha(hovered?1.0f:0.8f)); g.drawEllipse(led,1.0f);
+            g.setColour(lit?fill.contrasting():prismTheme::colour(palette,prismTheme::value));
+            g.setFont(juce::FontOptions(9.0f,juce::Font::bold));
+            g.drawText(lit?"T":"M",led.toNearestInt(),juce::Justification::centred);
         }
     };
     struct KillSlot { Param* assignment = nullptr; Param* enabled = nullptr; KillButton button; ParameterDragLabel drag; };
     juce::Component killHeader;
-    KillModeButton killMode;
+    PerformanceModeButton killMode;
+    KillButton invertButton;
+    PerformanceModeButton invertMode;
+    ParameterDragLabel invertDrag;
+    Param* invertEnabled=nullptr;
+    Param* invertToggle=nullptr;
     std::array<KillSlot, prismEq::killCount> kills {};
     PrismAudioProcessor& processor;
     std::function<void(const juce::String&)> showHelp;
@@ -573,7 +618,9 @@ private:
     juce::Rectangle<float> soloArea;
     double soloRate=0.0;
     float soloHz=0.0f, soloQ=0.0f;
-    int soloIndex=-1;
+    int soloIndex=-1, soloSlope=-1;
+    bool soloIsRange=false;
+    float soloLow=0,soloHigh=0;
     std::array<juce::Path,4> channelResponses;
     static constexpr std::array<const char*,4> responseNames {{ "L", "R", "M", "S" }};
     static constexpr std::array<unsigned int,4> responseColours {{ 0xff75c9ec,0xfff0a469,0xff92d18a,0xffc9a2ef }};
@@ -590,6 +637,13 @@ private:
     std::array<bool, prismEq::pointCount> refreshKills()
     {
         killMode.setToggleState(processor.isKillToggleMode(),juce::dontSendNotification);
+        const bool toggle=read(invertToggle)>=0.5f;
+        const auto animatedInvert=processor.getSequencerAnimatedNormalised("killInvertEnabled");
+        const bool inverted=animatedInvert ? *animatedInvert>=0.5f : prismEq::invertBase(read(invertEnabled)>=0.5f,toggle,processor.isKillInvertHeld());
+        invertMode.setToggleState(toggle,juce::dontSendNotification);
+        invertButton.setToggleState(inverted,juce::dontSendNotification);
+        const int invertBank=processor.assignedSequencerBank(prismfx::sequencer::killInvertTargetChoice);
+        invertDrag.setTargetAppearance(invertBank>=0,processor.sequencerColour(invertBank>=0?invertBank:0));
         std::array<int, prismEq::killCount> assignments {};
         std::array<bool, prismEq::killCount> enabled {};
         assignedKillPoints.fill(false);
@@ -602,7 +656,8 @@ private:
             assignments[static_cast<size_t>(i)] = valid ? a : 0;
             if(valid) assignedKillPoints[static_cast<size_t>(a-1)]=true;
             const auto animated = processor.getSequencerAnimatedNormalised(processor.killId(i,"Enabled"));
-            const bool active = valid && (animated ? *animated >= 0.5f : (read(k.enabled) >= 0.5f || processor.isKillHeld(i)));
+            const bool base = animated ? *animated >= 0.5f : (read(k.enabled) >= 0.5f || processor.isKillHeld(i));
+            const bool active = prismEq::effectiveKill(base,inverted,valid);
             enabled[static_cast<size_t>(i)] = active;
             const auto ink = valid ? pointColour(a-1) : prismTheme::colour(processor.componentPalette(),prismTheme::text);
             const auto caption = "KILL " + juce::String(i+1);
@@ -632,6 +687,20 @@ private:
         if (!toggle) for (auto& k:kills) if (read(k.enabled)>=0.5f) write(k.enabled,0.0f);
         refresh(); showHelp(killMode.getTooltip());
     }
+    void changeInvertMode()
+    {
+        const bool toggle=read(invertToggle)<0.5f;
+        processor.setKillInvertHeld(false);
+        if (!toggle) write(invertEnabled,0.0f);
+        write(invertToggle,toggle?1.0f:0.0f);
+        refresh(); showHelp(invertMode.getTooltip());
+    }
+    void pressInvert()
+    {
+        if (read(invertToggle)>=0.5f) write(invertEnabled,read(invertEnabled)>=0.5f?0.0f:1.0f);
+        else processor.setKillInvertHeld(true);
+        refresh();
+    }
     void pressKill(int slot)
     {
         auto& k = kills[static_cast<size_t>(slot)];
@@ -660,12 +729,16 @@ private:
         if (index<0 || index>=prismEq::pointCount || area.isEmpty()) return;
         const auto& p=snapshots[static_cast<size_t>(index)];
         // A Side audition on a mono bus is silent; do not show a pass region.
-        if (!p.created || p.type==prismEq::FilterType::kill || (mono && p.channel==prismEq::ChannelMode::side)) return;
-        if (index!=soloIndex || rate!=soloRate || p.hz!=soloHz || p.q!=soloQ || area!=soloArea)
+        if (!p.created || (mono && p.channel==prismEq::ChannelMode::side)) return;
+        const bool rangeType=p.type==prismEq::FilterType::kill;
+        if (index!=soloIndex || rate!=soloRate || p.hz!=soloHz || p.q!=soloQ || area!=soloArea
+            || rangeType!=soloIsRange || (rangeType && (p.killLow!=soloLow || p.killHigh!=soloHigh || p.killSlope!=soloSlope)))
         {
             soloIndex=index; soloRate=rate; soloHz=p.hz; soloQ=p.q; soloArea=area;
+            soloIsRange=rangeType; soloLow=p.killLow;soloHigh=p.killHigh;soloSlope=p.killSlope;
             soloResponse.clear(); soloFill.clear();
             const auto design=prismEq::design(rate,p.hz,0.0f,p.q,false,prismEq::FilterType::bandPass);
+            const auto rangeDesign=rangeType?prismEq::killBands::monitorDesign(rate,p.killLow,p.killHigh,p.killSlope):prismEq::killBands::Design{};
             const int columns=juce::jmax(1,juce::roundToInt(area.getWidth()));
             // Include the exact centre even for narrow high-Q auditions.
             const float centre=prismEq::frequencyPosition(std::min(p.hz,static_cast<float>(prismEq::frequencyLimit(rate))));
@@ -676,15 +749,19 @@ private:
                 if (n<=last || n>end) return;
                 const float x=area.getX()+n*area.getWidth();
                 const float hz=prismEq::frequencyAt(n);
-                const float db=static_cast<float>(design.responseDb(rate,hz));
+                const float db=static_cast<float>(rangeType?rangeDesign.responseDb(rate,hz):design.responseDb(rate,hz));
                 const float y=yFor(std::clamp(db,prismEq::minGain,0.0f));
                 if (last<0.0f) soloResponse.startNewSubPath(x,y); else soloResponse.lineTo(x,y);
                 last=n;
             };
+            const float low=prismEq::frequencyPosition(std::min(p.killLow,p.killHigh));
+            const float high=prismEq::frequencyPosition(std::max(p.killLow,p.killHigh));
             for (int col=0;col<=columns;++col)
             {
                 const float n=static_cast<float>(col)/static_cast<float>(columns);
+                if (rangeType && low<=n) append(low);
                 if (centre<=n) append(centre);
+                if (rangeType && high<=n) append(high);
                 if (n>end) break;
                 append(n);
             }
@@ -974,7 +1051,7 @@ private:
     }
     void toggleSolo(int index)
     {
-        if (index!=selected || !snapshots[static_cast<size_t>(index)].created || snapshots[static_cast<size_t>(index)].type==prismEq::FilterType::kill) return;
+        if (index!=selected || !snapshots[static_cast<size_t>(index)].created) return;
         processor.setSoloPoint(processor.getSoloPoint()==index ? -1 : index);
         pointPanel.refreshChannelAndSolo(); repaint();
     }
@@ -1031,7 +1108,7 @@ private:
             kill.addItem(10+slot,"Kill " + juce::String(slot+1) + (a>0 ? " (" + assignmentCaption(a) + ")" : ""),true,a==i+1);
         }
         m.addSubMenu("Assign to Kill switch",kill);
-        m.addItem(4,"Solo band",snapshots[static_cast<size_t>(i)].type!=prismEq::FilterType::kill,processor.getSoloPoint()==i);
+        m.addItem(4,"Solo band",true,processor.getSoloPoint()==i);
         const bool dynamicEnabled=read(points[static_cast<size_t>(i)].dynamic)>=0.5f;
         m.addItem(6,"Dynamic EQ",snapshots[static_cast<size_t>(i)].type!=prismEq::FilterType::kill && (dynamicEnabled || prismEq::usesGain(snapshots[static_cast<size_t>(i)].type)),dynamicEnabled);
         const bool external=read(points[static_cast<size_t>(i)].external)>=0.5f;

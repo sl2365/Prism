@@ -25,7 +25,7 @@ set "BUNDLE_BINARY=%BUILD_DIR%\Prism_artefacts\Release\VST3\Prism.vst3\Contents\
 set "FINAL_PLUGIN=%DIST_DIR%\Prism.vst3"
 
 echo.
-echo Prism 64-bit VST3 - v1.22.21 Build
+echo Prism 64-bit VST3 - v1.23.1 Build
 echo ======================================
 echo.
 

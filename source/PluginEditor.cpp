@@ -43,7 +43,7 @@ struct ScopedSequencerGraphicsDim
     { if (dim) graphics.beginTransparencyLayer(sequencerDisabledOpacity); }
     ~ScopedSequencerGraphicsDim() { if (dim) graphics.endTransparencyLayer(); }
 };
-constexpr int logoMaxWidth = 258;
+constexpr int logoMaxWidth = 207;
 constexpr auto presetFileExtension = ".prismpreset";
 constexpr auto sequencerTargetDragPrefix = "prism-sequencer-target:";
 
@@ -3269,6 +3269,11 @@ void PrismAudioProcessorEditor::LookAndFeel::drawToggleButton(
         else if (standardTextButton)
         {
             g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+            if (static_cast<bool>(button.getProperties().getWithDefault("hasInvertMode",false)))
+            {
+                g.drawFittedText(button.getButtonText(),button.getLocalBounds().withTrimmedLeft(16).withHeight(15).reduced(2,0),juce::Justification::centred,1);
+                return;
+            }
             g.drawFittedText(button.getButtonText(),
                              (static_cast<bool>(button.getProperties().getWithDefault("hasSequencerPower", false))
                                  ? button.getLocalBounds().withTrimmedLeft(16)

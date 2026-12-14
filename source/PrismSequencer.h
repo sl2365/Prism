@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 93> targets
+inline constexpr std::array<TargetInfo, 94> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -163,7 +163,8 @@ inline constexpr std::array<TargetInfo, 93> targets
     { "sequencerMove_b3", "S3 Offset" },
     { "sequencerStart_b3", "S3 Start" },
     { "sequencerEnd_b3", "S3 End" },
-    { "kill7Enabled", "Kill 7" }
+    { "kill7Enabled", "Kill 7" },
+    { "killInvertEnabled", "Kill Invert" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -182,6 +183,7 @@ inline constexpr int pointTargetChoice(int point, int field) noexcept { return f
 inline constexpr int firstKillTargetChoice = 59;
 inline constexpr int killTargetChoice(int slot) noexcept { return slot == 6 ? 93 : firstKillTargetChoice + slot; }
 
+inline constexpr int killInvertTargetChoice = 94;
 inline constexpr int firstTiltTargetChoice = 65;
 inline constexpr int tiltTargetChoice(int point) noexcept { return firstTiltTargetChoice + point; }
 

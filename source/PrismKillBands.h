@@ -113,9 +113,55 @@ inline Design design(double rate,float low,float high,int slope) noexcept
     std::sort(result.sections.begin(),result.sections.begin()+result.count,[](const auto& x,const auto& y){return x.a2<y.a2;});
     return result;
 }
+// Audition the selected range directly, rather than subtracting a causal
+// band-stop output (whose passband phase would leak unrelated frequencies).
+// LOW/HIGH are the passband edges; use the same elliptic slope prototypes.
+inline Design monitorDesign(double rate,float low,float high,int slope) noexcept
+{
+    Design result;
+    const auto r=range(rate,low,high);
+    const double nyquist=rate*.5;
+    if (!(r.high>r.low)) { result.mute=true; return result; }
+    if (r.low==0 && r.high>=nyquist) return result;
+    const bool lp=r.low==0, hp=r.high>=nyquist;
+    const auto prewarp=[rate](double hz){return std::tan(pi*hz/rate);};
+    const double a=lp?0:prewarp(r.low), b=hp?0:prewarp(r.high);
+    const auto bilinear=[](Complex x){return (1.0+x)/(1.0-x);};
+    const auto ref=lp?Complex{1,0}:hp?Complex{-1,0}:bilinear(Complex{0,-std::sqrt(a*b)});
+    const auto append=[&](Complex pole,Complex zero)
+    {
+        const auto p=bilinear(pole),z=bilinear(zero);
+        const double a1=-2*p.real(),a2=std::norm(p),b1=-2*z.real(),b2=std::norm(z);
+        const double k=std::abs((1.0-ref*p)*(1.0-ref*std::conj(p)))
+                     / std::abs((1.0-ref*z)*(1.0-ref*std::conj(z)));
+        result.sections[static_cast<size_t>(result.count++)]={k,k*b1,k*b2,a1,a2};
+    };
+    const auto build=[&](const auto& prototype)
+    {
+        for (auto t:prototype)
+        {
+            const Complex p{t.re,t.im},z{0,t.zero};
+            if (lp) append(b*p,b*z);
+            else if (hp) append(a/p,a/z);
+            else
+            {
+                const auto u=(b-a)*p/2.0,v=(b-a)*z/2.0;
+                const auto pr=std::sqrt(u*u-a*b),zr=std::sqrt(v*v-a*b);
+                auto p1=u+pr,p2=u-pr,z1=v+zr,z2=v-zr;
+                if (std::abs(p1)>std::abs(p2)) std::swap(p1,p2);
+                if (std::abs(z1)>std::abs(z2)) std::swap(z1,z2);
+                append(p1,z1); append(p2,z2);
+            }
+        }
+    };
+    if (slope<=0) build(prototype10); else if (slope==1) build(prototype12); else build(prototype16);
+    std::sort(result.sections.begin(),result.sections.begin()+result.count,[](const auto& x,const auto& y){return x.a2<y.a2;});
+    return result;
+}
 // A complete filter path, with whole-path 20 ms transitions. Coefficients
 // never interpolate between unrelated high-order designs. No heap allocation.
-class Bank
+template<bool Monitor=false>
+class RangeBank
 {
     struct Path
     {
@@ -160,10 +206,16 @@ public:
         const Settings s{low,high,slope,mode};
         if (wanted && changing==0 && !(s==settings[current]))
         {
-            if (!running()) { paths[current]={}; paths[current].filter=design(rate,low,high,slope);settings[current]=s; }
-            else { const int other=1-current; paths[other]={};paths[other].filter=design(rate,low,high,slope);settings[other]=s;changing=ramp; }
+            const auto nextDesign=[&] { if constexpr (Monitor) return monitorDesign(rate,low,high,slope); else return design(rate,low,high,slope); };
+            if (!running()) { paths[current]={}; paths[current].filter=nextDesign();settings[current]=s; }
+            else { const int other=1-current; paths[other]={};paths[other].filter=nextDesign();settings[other]=s;changing=ramp; }
         }
-        if (next!=target) { target=next;remaining=ramp; }
+        if (next!=target)
+        {
+            // BandSolo supplies the outer fade for the monitor branch.
+            if constexpr (Monitor) { mix=target=next;remaining=0; }
+            else { target=next;remaining=ramp; }
+        }
     }
     bool running() const noexcept { return mix!=0 || remaining!=0; }
     void process(float& left,float& right) noexcept
@@ -186,6 +238,8 @@ private:
     std::array<Path,2> paths{};
     std::array<Settings,2> settings{};
 };
+using Bank=RangeBank<>;
+using MonitorBank=RangeBank<true>;
 // Exact silence for a union that covers DC..Nyquist; ramp separately so
 // a change in membership never introduces an instantaneous hard mute.
 class Mute

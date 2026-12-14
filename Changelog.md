@@ -1,3 +1,15 @@
+## v1.23.1 — Matching Kill mode LED
+
+- Share the INV mode LED renderer with the global Kill M/T control: centred 14 px LED with M/T inside, unlit/lit respectively. Preserve all header bounds, modes, processing and schema 17. Static renderer, geometry and archive comparison checks passed; Windows build and host visuals pending. Resources excluded.
+
+## v1.23.0 — Kill Invert performance control
+
+- Add compact SEQ-sized INV button with embedded independent M/T LED and sequencer drag handle. Invert the effective assigned Kill states after individual modulation; preserve base states and patterns. Add saved, automatable, MIDI-learnable invert state and mode; append target choice 94. Default momentary, off. Preserve existing DSP, monitoring, and Kill modes. Shift Kill header left 51 px and reduce logo maximum width by 51 px to fit. Schema 17; no migration. Resources excluded. Standalone C++17 inversion logic: 71,496 cases passed; static target, geometry and wiring checks passed. Windows build and host checks pending.
+
+## v1.22.22 — Kill point band monitoring
+
+- Enable existing headphones and Solo band menu for Kill points. Audition the LOW–HIGH passband with matching Soft/Sharp/Max elliptic prototypes, cached double-precision sections and 20 ms crossfades; show the actual audition response and preserve channel modes, endpoint extension and normal point solo. Place the audition after all EQ/Kill range processing and full-range mute, retaining normal processing states and MIX/OUT/Gate/bypass. No new parameters, reported latency or preset schema changes (16). Standalone C++17 tests passed 12,120 checks across four sample rates, all five layouts and three slopes; ordinary solo and range rejection produced identical sample hashes against v1.22.21. Windows VST3 build, host GUI/listening and CPU checks pending. Resources excluded.
+
 ## v1.22.21 — Kill point wheel width
 
 - Scroll up narrows Kill point LOW/HIGH around the geometric centre, down widens; Shift gives one-fifth movement. Clamp at the frequency limits and preserve crossed endpoint ordering. Selected Kill points adjust together; ordinary EQ Q, horizontal drag and independent endpoint knobs remain unchanged. No width menu or new parameter. Rename Wide to Soft (same slope index and DSP). Update graph help, README and AGENTS.md. Standalone C++17 width tests passed 20,000 random cases and seven explicit checks. Preset schema 16 unchanged. Windows build and host GUI verification pending. Resources excluded.

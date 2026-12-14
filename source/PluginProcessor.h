@@ -126,6 +126,9 @@ public:
         else heldKills.fetch_and(~(1u << slot), std::memory_order_relaxed);
     }
     void clearHeldKills() noexcept { heldKills.store(0u, std::memory_order_relaxed); }
+    bool isKillInvertHeld() const noexcept { return heldKillInvert.load(std::memory_order_relaxed); }
+    void setKillInvertHeld(bool held) noexcept { heldKillInvert.store(held,std::memory_order_relaxed); }
+    void clearHeldPerformanceControls() noexcept { clearHeldKills(); setKillInvertHeld(false); }
     bool isNoteSnapEnabled() const noexcept { return noteSnap.load(std::memory_order_relaxed); }
     void setNoteSnapEnabled(bool enabled) noexcept { noteSnap.store(enabled, std::memory_order_relaxed); }
 
@@ -166,7 +169,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 16;
+    static constexpr int stateSchemaVersion = 17;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
 
@@ -177,6 +180,8 @@ private:
             std::atomic<float>* dynamic = nullptr; std::atomic<float>* threshold = nullptr; std::atomic<float>* range = nullptr; std::atomic<float>* attack = nullptr; std::atomic<float>* release = nullptr; std::atomic<float>* tilt = nullptr; std::atomic<float>* external = nullptr; std::atomic<float>* timing = nullptr; std::atomic<float>* killLow = nullptr; std::atomic<float>* killHigh = nullptr; std::atomic<float>* killSlope = nullptr; };
         std::array<Point, prismEq::pointCount> points {};
         std::array<std::atomic<float>*, prismEq::killCount> killAssignment {}, killEnabled {};
+        std::atomic<float>* killInvertEnabled = nullptr;
+        std::atomic<float>* killInvertToggle = nullptr;
         std::atomic<float>* mix = nullptr;
         std::atomic<float>* output = nullptr;
         std::atomic<float>* autoGain = nullptr;
@@ -249,6 +254,7 @@ private:
     std::atomic<unsigned int> graphDisplayMask {defaultGraphDisplay};
     std::atomic<bool> killToggleMode {true};
     std::atomic<unsigned int> heldKills {0u};
+    std::atomic<bool> heldKillInvert {false};
     std::array<prismEq::killBands::Bank,prismEq::pointCount> rangeKills;
     prismEq::killBands::Mute rangeMute;
     void installKillPresets();

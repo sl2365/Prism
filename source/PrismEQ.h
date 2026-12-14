@@ -14,6 +14,14 @@ inline bool killValue(bool base, float canonical, bool bipolar, bool negative, f
     if (bipolar) return movement >= 0.5f ? true : movement <= -0.5f ? false : base;
     return movement >= 0.5f ? !negative : base;
 }
+inline constexpr bool invertBase(bool latched, bool toggle, bool held) noexcept
+{
+    return latched || (!toggle && held);
+}
+inline constexpr bool effectiveKill(bool base, bool invert, bool assigned) noexcept
+{
+    return assigned && (base != invert);
+}
 inline std::array<bool, pointCount> killMask(const std::array<int, killCount>& assignments,
                                              const std::array<bool, killCount>& enabled) noexcept
 {

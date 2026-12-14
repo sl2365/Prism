@@ -264,7 +264,6 @@ public:
             for(size_t i=0;i<killKnobs.size();++i){killKnobs[i].setVisible(showKill);killLabels[i].setVisible(showKill);}
         }
         slopeBox.setVisible(prismEq::usesSlope(type));killSlopeBox.setVisible(showKill);
-        soloButton.setEnabled(!showKill);
         const bool gain = prismEq::usesGain(type), q = killed || prismEq::usesQ(type,slope);
         knobs[1].setEnabled(gain); labels[1].setEnabled(gain);
         knobs[2].setEnabled(q); labels[2].setEnabled(q);
