@@ -17,7 +17,7 @@
 
 **Prism** is a Windows x64 VST3 creative EQ by Dead Channel Audio. It combines an interactive parametric EQ with independent, colour-coded points, three independent 32-step parameter sequencers and the shared portable preset and sequence browser, MIDI Learn and theme controls.
 
-Credits: Many thanks to Artvera for the logo.
+
 
 Keep your existing `Resources` folder. Replace the placeholder artwork with the final Artvera artwork for Prism, then rebuild.
 
