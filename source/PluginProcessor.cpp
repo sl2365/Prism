@@ -48,6 +48,7 @@ PrismAudioProcessor::PrismAudioProcessor()
     initialiseInterfaceState();
     setSavedParameterState(parameters.copyState());
     getPresetsDirectory().createDirectory();
+    installKillPresets();
     getSequencesDirectory().createDirectory();
     for (auto& event : midiIncoming) event.store(0, std::memory_order_relaxed);
     for (auto& first : midiFirstValue) first.store(0, std::memory_order_relaxed);
@@ -454,6 +455,50 @@ juce::File PrismAudioProcessor::getSequencesDirectory()
     return getDataDirectory().getChildFile("Sequences");
 }
 
+void PrismAudioProcessor::installKillPresets()
+{
+    // Start from the complete current APVTS defaults, not a hand-written partial state.
+    const auto folder=getPresetsDirectory().getChildFile("Kill EQ");
+    if (folder.createDirectory().failed()) return;
+    for (int count=prismEq::killBands::minBands;count<=prismEq::killBands::maxBands;++count)
+    {
+        const auto file=folder.getChildFile(juce::String(count)+"-Band Kill.prismpreset");
+        if (file.exists()) continue; // never replace a user's edited preset
+        auto state=parameters.copyState();
+        state.setProperty("schemaVersion",stateSchemaVersion,nullptr);
+        state.removeProperty("currentPresetPath",nullptr);
+        stripInstanceProperties(state);
+        const auto set=[&](const juce::String& id,float value)
+        {
+            auto child=state.getChildWithProperty("id",id);
+            if (!child.isValid()) return false;
+            child.setProperty("value",value,nullptr);
+            return true;
+        };
+        bool valid=set("sequencerGateMode",3) && set("sequencerMasterEnabled",0);
+        for (int slot=0;slot<prismEq::killCount;++slot)
+        {
+            valid=set(killId(slot,"Assignment"),static_cast<float>(slot<count?slot+1:0)) && valid;
+            valid=set(killId(slot,"Enabled"),0) && valid;
+        }
+        for (int i=0;i<count;++i)
+        {
+            const float low=i==0?prismEq::minHz:static_cast<float>(prismEq::killBands::crossover(count,i-1));
+            const float high=i==count-1?prismEq::maxHz:static_cast<float>(prismEq::killBands::crossover(count,i));
+            valid=set(pointId(i,"Created"),1) && set(pointId(i,"Type"),static_cast<int>(prismEq::FilterType::kill))
+                && set(pointId(i,"Frequency"),prismEq::killBands::centre(low,high)) && set(pointId(i,"KillLow"),low)
+                && set(pointId(i,"KillHigh"),high) && set(pointId(i,"KillSlope"),2) && valid;
+        }
+        if (!valid || !validateSequencerTargetState(state)) continue;
+        if (const auto xml=state.createXml())
+        {
+            juce::TemporaryFile temp(file);
+            if (temp.getFile().replaceWithText(xml->toString()) && !file.exists())
+                temp.overwriteTargetFileWithTemporary();
+        }
+    }
+}
+
 juce::Result PrismAudioProcessor::savePresetToFile(
     const juce::File& presetFile)
 {
@@ -623,6 +668,11 @@ PrismAudioProcessor::createParameterLayout()
             juce::NormalisableRange<float>(prismEq::minGain, prismEq::maxGain, 0.01f), 0.0f, juce::AudioParameterFloatAttributes().withLabel("dB")));
         layout.push_back(std::make_unique<APF>(juce::ParameterID(pointId(i,"Q"),1), prefix+"Q",
             logRange(prismEq::minQ, prismEq::maxQ), 0.70710678f));
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(pointId(i,"KillLow"),1), prefix+"Kill Low",logRange(prismEq::minHz,prismEq::maxHz),200.0f,juce::AudioParameterFloatAttributes().withLabel("Hz")));
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(pointId(i,"KillHigh"),1), prefix+"Kill High",logRange(prismEq::minHz,prismEq::maxHz),2000.0f,juce::AudioParameterFloatAttributes().withLabel("Hz")));
+        juce::StringArray killSlopes;
+        for (const auto* name:prismEq::killBands::slopeNames) killSlopes.add(name);
+        layout.push_back(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID(pointId(i,"KillSlope"),1),prefix+"Kill Slope",killSlopes,1));
         juce::StringArray types, slopes, channels;
         for (const auto* name : prismEq::channelNames) channels.add(name);
         for (const auto* name : prismEq::filterNames) types.add(name);
@@ -783,7 +833,7 @@ void PrismAudioProcessor::bindParameterPointers()
         auto& point = raw.points[static_cast<size_t>(i)];
         point = {bind(pointId(i,"Created")), bind(pointId(i,"Bypass")), bind(pointId(i,"Frequency")),
             bind(pointId(i,"Gain")), bind(pointId(i,"Q")), bind(pointId(i,"Type")), bind(pointId(i,"Slope")), bind(pointId(i,"Channel")),
-            bind(pointId(i,"Dynamic")), bind(pointId(i,"Threshold")), bind(pointId(i,"Range")), bind(pointId(i,"Attack")), bind(pointId(i,"Release")), bind(pointId(i,"Tilt")), bind(pointId(i,"External")), bind(pointId(i,"Timing"))};
+            bind(pointId(i,"Dynamic")), bind(pointId(i,"Threshold")), bind(pointId(i,"Range")), bind(pointId(i,"Attack")), bind(pointId(i,"Release")), bind(pointId(i,"Tilt")), bind(pointId(i,"External")), bind(pointId(i,"Timing")), bind(pointId(i,"KillLow")), bind(pointId(i,"KillHigh")), bind(pointId(i,"KillSlope"))};
     }
     for (int slot = 0; slot < prismEq::killCount; ++slot)
     {
@@ -1030,6 +1080,8 @@ void PrismAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     eqDisplayMono.store(getTotalNumOutputChannels() == 1, std::memory_order_relaxed);
     spectrum.resetStream();
     for (auto& band : eqBands) band.prepare(currentSampleRate);
+    for (auto& bank:rangeKills) bank.prepare(currentSampleRate);
+    rangeMute.prepare(currentSampleRate);
     for (auto& value : dynamicOffsets) value.store(0.0f, std::memory_order_relaxed);
     for (auto& value : timingWeights) value.store(1.0f, std::memory_order_relaxed);
     bandSolo.prepare(currentSampleRate);
@@ -1322,10 +1374,14 @@ void PrismAudioProcessor::processBlock(
         for (size_t choice = prismfx::sequencer::firstPointTargetChoice; choice < frame.size(); ++choice)
         {
             if (!frame[choice].assigned) continue;
-            const int index = static_cast<int>(choice) - prismfx::sequencer::firstPointTargetChoice;
+            const int target=static_cast<int>(choice);
+            const int index=target-prismfx::sequencer::firstPointTargetChoice;
             if (index < static_cast<int>(pointTargets.size())) pointTargets[static_cast<size_t>(index)] = true;
-            else if (index < static_cast<int>(pointTargets.size() + killTargets.size())) killTargets[static_cast<size_t>(index)-pointTargets.size()] = true;
-            else if (index < static_cast<int>(pointTargets.size()+killTargets.size()+tiltTargets.size())) tiltTargets[static_cast<size_t>(index)-pointTargets.size()-killTargets.size()] = true;
+            else if (target >= prismfx::sequencer::firstKillTargetChoice && target < prismfx::sequencer::firstTiltTargetChoice)
+                killTargets[static_cast<size_t>(target-prismfx::sequencer::firstKillTargetChoice)] = true;
+            else if (target == prismfx::sequencer::killTargetChoice(6)) killTargets[6] = true;
+            else if (target >= prismfx::sequencer::firstTiltTargetChoice && target < prismfx::sequencer::firstTiltTargetChoice+prismEq::pointCount)
+                tiltTargets[static_cast<size_t>(target-prismfx::sequencer::firstTiltTargetChoice)] = true;
         }
     std::array<int, prismEq::killCount> killAssignments {};
     std::array<bool, prismEq::killCount> killEnabled {};
@@ -1347,6 +1403,12 @@ void PrismAudioProcessor::processBlock(
         sequencerAnimatedNormalised[static_cast<size_t>(target-1)].store(assigned ? (killEnabled[s] ? 1.0f : 0.0f) : -1.0f, std::memory_order_relaxed);
     }
     const auto killedPoints = prismEq::killMask(killAssignments, killEnabled);
+    std::array<bool,prismEq::pointCount> assignedKills{};
+    for (const auto id:killAssignments) if (id>0 && id<=prismEq::pointCount) assignedKills[static_cast<size_t>(id-1)]=true;
+    std::array<prismEq::killBands::Bank*,prismEq::pointCount> runningKills{};
+    size_t runningKillCount=0;
+    std::array<prismEq::killBands::Range,prismEq::pointCount> killedRanges{};
+    size_t killedRangeCount=0;
     std::array<prismEq::DynamicBand*, prismEq::pointCount> activeBands {};
     size_t activeBandCount = 0;
     const int audition = getSoloPoint();
@@ -1358,10 +1420,11 @@ void PrismAudioProcessor::processBlock(
         const auto& point = raw.points[i];
         auto& band = eqBands[i];
         const bool created = load(point.created) >= 0.5f;
+        const auto type=prismEq::filterType(juce::roundToInt(load(point.type)));
         const int first = prismfx::sequencer::pointTargetChoice(static_cast<int>(i), 0);
         const auto pointValue = [&](int field, const std::atomic<float>* parameter)
         {
-            if (created && pointTargets[i * 3 + static_cast<size_t>(field)])
+            if (created && type!=prismEq::FilterType::kill && pointTargets[i * 3 + static_cast<size_t>(field)])
                 return sequenced(first + field, parameter);
             auto& animated = sequencerAnimatedNormalised[static_cast<size_t>(first + field - 1)];
             if (animated.load(std::memory_order_relaxed) >= 0.0f)
@@ -1369,7 +1432,6 @@ void PrismAudioProcessor::processBlock(
             return load(parameter);
         };
         const float hz=pointValue(0,point.frequency), gain=pointValue(1,point.gain), q=pointValue(2,point.q);
-        const auto type=prismEq::filterType(juce::roundToInt(load(point.type)));
         const int tiltTarget=prismfx::sequencer::tiltTargetChoice(static_cast<int>(i));
         const bool modulateTilt=created && type==prismEq::FilterType::tilt && tiltTargets[i];
         const float tilt=modulateTilt?sequenced(tiltTarget,point.tilt):load(point.tilt);
@@ -1377,18 +1439,29 @@ void PrismAudioProcessor::processBlock(
         const auto channel=prismEq::channelMode(juce::roundToInt(load(point.channel)));
         const bool pointEnabled = created && load(point.bypass) < 0.5f;
         activeKill = activeKill || (pointEnabled && killedPoints[i] && !(activeChannels == 1 && channel == prismEq::ChannelMode::side));
-        band.configure(pointEnabled,
-            hz, gain, q, killedPoints[i], type, juce::roundToInt(load(point.slope)), channel, activeChannels == 1,
+        const bool rangeType=type==prismEq::FilterType::kill;
+        const bool rangeEnabled=pointEnabled && rangeType && (!assignedKills[i] || killedPoints[i]) && !(activeChannels==1 && channel==prismEq::ChannelMode::side);
+        auto& rangeBank=rangeKills[i];
+        const float low=load(point.killLow),high=load(point.killHigh);
+        const auto rangeChannel=prismEq::effectiveChannel(channel,activeChannels==1);
+        rangeBank.configure(rangeEnabled,low,high,juce::roundToInt(load(point.killSlope)),rangeChannel);
+        if (rangeBank.running()) runningKills[runningKillCount++]=&rangeBank;
+        if (rangeEnabled && rangeChannel==prismEq::ChannelMode::stereo)
+            killedRanges[killedRangeCount++]=prismEq::killBands::range(currentSampleRate,low,high);
+        activeKill=activeKill || rangeEnabled;
+        band.configure(pointEnabled && !rangeType,
+            hz, gain, q, killedPoints[i] && !rangeType, rangeType?prismEq::FilterType::bell:type, juce::roundToInt(load(point.slope)), channel, activeChannels == 1,
             {load(point.dynamic)>=0.5f,load(point.threshold),load(point.range),load(point.attack),load(point.release),load(point.external)>=0.5f,prismEq::timingMode(juce::roundToInt(load(point.timing)))},tilt);
         externalNeeded = externalNeeded || band.usesExternalDetector();
-        if (created && static_cast<int>(i)==audition)
+        if (created && !rangeType && static_cast<int>(i)==audition)
         { auditionValid=true; auditionHz=hz; auditionQ=q; auditionMode=channel; }
         if (band.running()) activeBands[activeBandCount++] = &band;
     }
 
+    rangeMute.configure(prismEq::killBands::coversAll(currentSampleRate,killedRanges,killedRangeCount));
     bandSolo.configure(auditionValid,auditionHz,auditionQ,auditionMode,activeChannels==1);
     autoGain.configure(load(raw.autoGain) >= 0.5f && load(raw.bypass) < 0.5f && activeBandCount != 0,
-                       activeKill || bandSolo.running());
+                       activeKill || runningKillCount != 0 || bandSolo.running());
     const bool processAutoGain = autoGain.running();
 
     std::array<prismfx::sequencer::GateStepMode,
@@ -1460,6 +1533,8 @@ void PrismAudioProcessor::processBlock(
         if (processAutoGain)
             autoGain.process(effectInputL, effectInputR, wetL, wetR, gateMode != 0 || sequencerGateGain >= 0.995f);
         if (bandSolo.running()) bandSolo.process(effectInputL,effectInputR,wetL,wetR);
+        for (size_t k=0;k<runningKillCount;++k) runningKills[k]->process(wetL,wetR);
+        if (rangeMute.running()) rangeMute.process(wetL,wetR);
         if (gateMode == 1)
         {
             wetL *= sequencerGateGain;

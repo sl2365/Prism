@@ -25,7 +25,7 @@ set "BUNDLE_BINARY=%BUILD_DIR%\Prism_artefacts\Release\VST3\Prism.vst3\Contents\
 set "FINAL_PLUGIN=%DIST_DIR%\Prism.vst3"
 
 echo.
-echo Prism 64-bit VST3 - v1.22.15 Build
+echo Prism 64-bit VST3 - v1.22.21 Build
 echo ======================================
 echo.
 
@@ -41,7 +41,7 @@ echo.
 echo [1/4] Checking requirements...
 if not exist "%CMAKE_EXE%" goto :missing_cmake
 if not exist "%JUCE_CMAKE%" goto :missing_juce
-for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h PrismEQ.h PrismTransientEQ.h PrismEQGraph.h PrismSequencer.h SequencerTargetOwnership.h MidiLearnIcon.h) do (
+for %%F in (CMakeLists.txt PluginProcessor.cpp PluginProcessor.h PluginEditor.cpp PluginEditor.h PrismEQ.h PrismKillBands.h PrismTransientEQ.h PrismEQGraph.h PrismSequencer.h SequencerTargetOwnership.h MidiLearnIcon.h) do (
     if not exist "%SOURCE_DIR%\%%F" goto :missing_source
 )
 if not exist "%PROJECT_ROOT%Resources\logo.png" goto :missing_logo

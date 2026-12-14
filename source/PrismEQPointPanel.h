@@ -110,10 +110,13 @@ public:
         typeBox.setName("Filter type"); typeBox.setTooltip("TYPE | Select the EQ filter shape.");
         slopeBox.setName("Slope"); slopeBox.setTooltip("SLOPE | Cut filter slope in dB per octave.");
         // Alphabetical type display, stable item IDs; slopes stay in numeric order.
-        for (int i : {0,6,4,2,3,1,5,7}) typeBox.addItem(prismEq::filterNames[static_cast<size_t>(i)], i+1);
+        for (int i : {0,6,4,2,8,3,1,5,7}) typeBox.addItem(prismEq::filterNames[static_cast<size_t>(i)], i+1);
         for (int i=0; i<static_cast<int>(prismEq::slopeDb.size()); ++i)
             slopeBox.addItem(juce::String(prismEq::slopeDb[static_cast<size_t>(i)]),i+1);
-        for (auto* box : {&typeBox,&slopeBox})
+        killSlopeBox.setName("Kill slope"); killSlopeBox.setTooltip("SLOPE | Select the sharpness of the Kill range boundaries.");
+        for (int i=0;i<static_cast<int>(prismEq::killBands::slopeNames.size());++i)
+            killSlopeBox.addItem(prismEq::killBands::slopeNames[static_cast<size_t>(i)],i+1);
+        for (auto* box : {&typeBox,&slopeBox,&killSlopeBox})
         {
             box->getProperties().set("compactClosedCombo", true);
             box->setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -123,7 +126,25 @@ public:
             box->setColour(juce::ComboBox::arrowColourId,juce::Colour(0xffd2b84f));
             addAndMakeVisible(*box);
         }
-        slopeBox.setVisible(false);
+        slopeBox.setVisible(false); killSlopeBox.setVisible(false);
+        for (size_t i=0;i<killKnobs.size();++i)
+        {
+            auto& knob=killKnobs[i]; auto& label=killLabels[i];
+            knob.setName(killCaptions[i]); knob.setTooltip(killHelp[i]);
+            knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,76,14);
+            knob.setMouseDragSensitivity(80);
+            knob.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xff8d949e).brighter(0.18f));
+            knob.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colours::transparentBlack);
+            knob.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
+            knob.getProperties().set("themeHsl",true);
+            label.setName(killCaptions[i]); label.setText(killCaptions[i],juce::dontSendNotification);
+            label.setTooltip(killHelp[i]); label.setJustificationType(juce::Justification::centred);
+            label.setFont(juce::Font(juce::FontOptions(10.5f,juce::Font::bold)));
+            label.setColour(juce::Label::textColourId,juce::Colour(0xff8d949e));
+            knob.onValueChange=[this,i]{if(killKnobs[i].isShowing() && killKnobs[i].isMouseOverOrDragging()) showHelp(killHelp[i]);};
+            addChildComponent(knob); addChildComponent(label);
+        }
     }
     void bind(int index, juce::Colour colour)
     {
@@ -132,7 +153,8 @@ public:
         // Disconnect before rebinding so no old point receives a new value.
         for (auto& attachment : attachments) attachment.reset();
         for (auto& attachment : dynamicAttachments) attachment.reset();
-        typeAttachment.reset(); slopeAttachment.reset();
+        for (auto& attachment:killAttachments) attachment.reset();
+        typeAttachment.reset(); slopeAttachment.reset(); killSlopeAttachment.reset();
         bound = index; pointColour = colour;
         for (size_t i = 0; i < knobs.size(); ++i)
         {
@@ -182,6 +204,21 @@ public:
         typeBox.getProperties().set("midiLearnId",typeId); slopeBox.getProperties().set("midiLearnId",slopeId);
         typeAttachment = std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(typeId),typeBox);
         slopeAttachment = std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(slopeId),slopeBox);
+        for (size_t i=0;i<killKnobs.size();++i)
+        {
+            auto& knob=killKnobs[i]; const auto id=processor.pointId(index,killFields[i]);
+            knob.getProperties().set("midiLearnId",id); knob.setColour(juce::Slider::rotarySliderFillColourId,pointColour);
+            killAttachments[i]=std::make_unique<SliderAttachment>(processor.parameters,id,knob);
+            knob.textFromValueFunction=[i](double value) { if (i==0 && value<=prismEq::minHz) return juce::String("DC"); if (i==1 && value>=prismEq::maxHz) return juce::String("Nyquist"); return juce::String(value,1)+" Hz"; };
+            knob.valueFromTextFunction=[i](const juce::String& text) { if (i==0 && text.equalsIgnoreCase("DC")) return static_cast<double>(prismEq::minHz); if (i==1 && text.equalsIgnoreCase("Nyquist")) return static_cast<double>(prismEq::maxHz); return text.getDoubleValue(); };
+            knob.updateText(); const auto* parameter=processor.parameters.getParameter(id);
+            const auto initial=parameter->convertFrom0to1(parameter->getDefaultValue());
+            knob.onInitReset=[this,i,initial]{killKnobs[i].setValue(initial,juce::sendNotificationSync);};
+            knob.onSavedStateReset=[this,i,id]{if(const auto saved=processor.getSavedParameterValue(id)){killKnobs[i].setValue(*saved,juce::sendNotificationSync);return true;}return false;};
+        }
+        const auto killSlopeId=processor.pointId(index,"KillSlope");
+        killSlopeBox.getProperties().set("midiLearnId",killSlopeId);
+        killSlopeAttachment=std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(killSlopeId),killSlopeBox);
         const auto channelId=processor.pointId(index,"Channel");
         channelButton.getProperties().set("midiLearnId",channelId);
         refreshChannelAndSolo();
@@ -192,6 +229,7 @@ public:
     {
         for (auto& knob : knobs) knob.hideTextBox(discard);
         for (auto& knob : dynamicKnobs) knob.hideTextBox(discard);
+        for (auto& knob : killKnobs) knob.hideTextBox(discard);
     }
     void refreshTargets()
     {
@@ -214,14 +252,19 @@ public:
     }
     bool refreshFilterControls(prismEq::FilterType type, int slope, bool killed)
     {
+        const bool showKill=type==prismEq::FilterType::kill;
         const bool showTilt=type==prismEq::FilterType::tilt;
-        const bool sizeChanged=showTilt!=tiltVisible;
+        const bool sizeChanged=showTilt!=tiltVisible || showKill!=killVisible;
         if (sizeChanged)
         {
-            if (!showTilt) knobs[3].hideTextBox(false);
-            tiltVisible=showTilt; knobs[3].setVisible(showTilt); labels[3].setVisible(showTilt);
+            closeTextEditors(false);
+            tiltVisible=showTilt;killVisible=showKill;
+            typeBox.setBounds(74,4,showKill?81:90,18);
+            for(size_t i=0;i<knobs.size();++i) { const bool visible=!showKill && (i<3 || showTilt);knobs[i].setVisible(visible);labels[i].setVisible(visible); }
+            for(size_t i=0;i<killKnobs.size();++i){killKnobs[i].setVisible(showKill);killLabels[i].setVisible(showKill);}
         }
-        slopeBox.setVisible(prismEq::usesSlope(type));
+        slopeBox.setVisible(prismEq::usesSlope(type));killSlopeBox.setVisible(showKill);
+        soloButton.setEnabled(!showKill);
         const bool gain = prismEq::usesGain(type), q = killed || prismEq::usesQ(type,slope);
         knobs[1].setEnabled(gain); labels[1].setEnabled(gain);
         knobs[2].setEnabled(q); labels[2].setEnabled(q);
@@ -246,6 +289,8 @@ public:
             if (current == &killButton) return killButton.getTooltip();
             if (current == &typeBox) return typeBox.getTooltip();
             if (current == &slopeBox) return slopeBox.getTooltip();
+            if (current == &killSlopeBox) return killSlopeBox.getTooltip();
+            for (size_t i=0;i<killKnobs.size();++i) if (current==&killKnobs[i] || current==&killLabels[i]) return killHelp[i];
             if (current == &channelButton) return channelButton.getTooltip();
             if (current == &soloButton) return soloButton.getTooltip();
         }
@@ -290,6 +335,10 @@ public:
         soloButton.setBounds(desiredWidth()-edge-button,edge+button+edge,button,button);
         typeBox.setBounds(74,4,90,18);
         slopeBox.setBounds(166,4,44,18);
+        killSlopeBox.setBounds(157,4,53,18);
+        if(killVisible) typeBox.setBounds(74,4,81,18);
+        // Leave the ordinary popup geometry unchanged; the Kill range uses two centred controls.
+        for(int i=0;i<2;++i) { const int x=41+76*i;killLabels[static_cast<size_t>(i)].setBounds(x,24,76,13);killKnobs[static_cast<size_t>(i)].setBounds(x,38,76,40); }
         for (int i = 0; i < 4; ++i)
         {
             const int x = 24 + 61 * i;
@@ -406,7 +455,10 @@ private:
     static constexpr std::array<const char*,4> dynamicFields {{"Threshold","Range","Attack","Release"}};
     static constexpr std::array<const char*,4> dynamicCaptions {{"THRESH","RANGE","ATTACK","RELEASE"}};
     static constexpr std::array<const char*,4> dynamicHelp {{"THRESHOLD | Detector level in dBFS above which dynamic gain changes.","RANGE | Maximum signed dynamic boost or cut.","ATTACK | Detector response to rising input level.","RELEASE | Detector return as input level falls."}};
-    bool dynamicsVisible=false,tiltVisible=false;
+    static constexpr std::array<const char*,2> killFields{{"KillLow","KillHigh"}};
+    static constexpr std::array<const char*,2> killCaptions{{"LOW","HIGH"}};
+    static constexpr std::array<const char*,2> killHelp{{"LOW | Lower Kill boundary; minimum extends to DC.","HIGH | Upper Kill boundary; maximum extends to Nyquist."}};
+    bool dynamicsVisible=false,tiltVisible=false,killVisible=false;
     PrismAudioProcessor& processor;
     std::function<void(const juce::String&)> showHelp;
     std::function<void(int)> togglePoint, deletePoint;
@@ -419,9 +471,12 @@ private:
     std::array<ParameterDragLabel, 4> labels;
     PowerToggle power;
     IconButton removeButton { 1 }, closeButton { 0 }, killButton { 2 }, channelButton { 3 }, soloButton { 4 };
-    SteppedComboBox typeBox, slopeBox;
-    std::unique_ptr<dca::SortedChoiceAttachment> typeAttachment, slopeAttachment;
+    std::array<PrismDetentedSlider,2> killKnobs;
+    std::array<juce::Label,2> killLabels;
+    SteppedComboBox typeBox, slopeBox, killSlopeBox;
+    std::unique_ptr<dca::SortedChoiceAttachment> typeAttachment, slopeAttachment, killSlopeAttachment;
     // Destroy attachments before their sliders.
     std::array<std::unique_ptr<SliderAttachment>, 4> attachments;
     std::array<std::unique_ptr<SliderAttachment>,4> dynamicAttachments;
+    std::array<std::unique_ptr<SliderAttachment>,2> killAttachments;
 };

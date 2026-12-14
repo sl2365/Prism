@@ -43,7 +43,7 @@ struct ScopedSequencerGraphicsDim
     { if (dim) graphics.beginTransparencyLayer(sequencerDisabledOpacity); }
     ~ScopedSequencerGraphicsDim() { if (dim) graphics.endTransparencyLayer(); }
 };
-constexpr int logoMaxWidth = 304;
+constexpr int logoMaxWidth = 258;
 constexpr auto presetFileExtension = ".prismpreset";
 constexpr auto sequencerTargetDragPrefix = "prism-sequencer-target:";
 

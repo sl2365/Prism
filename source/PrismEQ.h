@@ -6,7 +6,7 @@
 
 namespace prismEq
 {
-constexpr int pointCount = 16, killCount = 6;
+constexpr int pointCount = 16, killCount = 7;
 // Assignment values are 0 (unassigned), or 1..16 (point identity).
 inline bool killValue(bool base, float canonical, bool bipolar, bool negative, float depth) noexcept
 {
@@ -37,13 +37,13 @@ inline ChannelMode channelMode(int index) noexcept { return static_cast<ChannelM
 // On a mono bus, all modes except Side operate on the one available channel.
 inline ChannelMode effectiveChannel(ChannelMode mode, bool mono) noexcept
 { return mono && mode != ChannelMode::side ? ChannelMode::stereo : mode; }
-enum class FilterType { bell, lowShelf, highShelf, lowCut, highCut, notch, bandPass, tilt };
-constexpr std::array<const char*, 8> filterNames {{ "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass", "Tilt" }};
+enum class FilterType { bell, lowShelf, highShelf, lowCut, highCut, notch, bandPass, tilt, kill };
+constexpr std::array<const char*, 9> filterNames {{ "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass", "Tilt", "Kill" }};
 constexpr std::array<int, 5> slopeDb {{ 6, 12, 24, 36, 48 }};
-inline FilterType filterType(int index) noexcept { return static_cast<FilterType>(std::clamp(index, 0, 7)); }
+inline FilterType filterType(int index) noexcept { return static_cast<FilterType>(std::clamp(index, 0, 8)); }
 inline bool usesGain(FilterType type) noexcept { return type == FilterType::bell || type == FilterType::lowShelf || type == FilterType::highShelf || type == FilterType::tilt; }
 inline bool usesSlope(FilterType type) noexcept { return type == FilterType::lowCut || type == FilterType::highCut; }
-inline bool usesQ(FilterType type, int slope) noexcept { return !usesSlope(type) || slope != 0; }
+inline bool usesQ(FilterType type, int slope) noexcept { return type != FilterType::kill && (!usesSlope(type) || slope != 0); }
 struct Coefficients
 {
     double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;

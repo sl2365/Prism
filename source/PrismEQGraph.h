@@ -2,6 +2,7 @@
 #include "PluginProcessor.h"
 #include "PrismEQPointPanel.h"
 #include "PrismPianoKeyboard.h"
+#include "PrismKillRangeEdit.h"
 #include <functional>
 #include <vector>
 
@@ -13,12 +14,12 @@ public:
           pointPanel(p, showHelp, [this](int i) { togglePoint(i); }, [this](int i) { deletePoint(i); }, [this] { dismissPointControls(); }, [this](int i, juce::Component& anchor) { pointKillMenu(i,anchor); }, [this](int i) { toggleSolo(i); })
     {
         setName("EQ graph");
-        setTooltip("EQ | Double-click to add a point; drag frequency and gain; scroll Q; Ctrl-click multi-select; middle-click bypass; right-click options.");
+        setTooltip("EQ | Double-click to add a point; drag frequency and gain; scroll Q or Kill width; Ctrl-click multi-select; middle-click bypass; right-click options.");
         for (int i = 0; i < prismEq::pointCount; ++i)
         {
             auto& point = points[static_cast<size_t>(i)];
             point = {p.parameters.getParameter(p.pointId(i,"Created")), p.parameters.getParameter(p.pointId(i,"Bypass")),
-                p.parameters.getParameter(p.pointId(i,"Frequency")), p.parameters.getParameter(p.pointId(i,"Gain")), p.parameters.getParameter(p.pointId(i,"Q")), p.parameters.getParameter(p.pointId(i,"Type")), p.parameters.getParameter(p.pointId(i,"Slope")), p.parameters.getParameter(p.pointId(i,"Channel")), p.parameters.getParameter(p.pointId(i,"Dynamic")), p.parameters.getParameter(p.pointId(i,"Tilt")), p.parameters.getParameter(p.pointId(i,"External")), p.parameters.getParameter(p.pointId(i,"Timing"))};
+                p.parameters.getParameter(p.pointId(i,"Frequency")), p.parameters.getParameter(p.pointId(i,"Gain")), p.parameters.getParameter(p.pointId(i,"Q")), p.parameters.getParameter(p.pointId(i,"Type")), p.parameters.getParameter(p.pointId(i,"Slope")), p.parameters.getParameter(p.pointId(i,"Channel")), p.parameters.getParameter(p.pointId(i,"Dynamic")), p.parameters.getParameter(p.pointId(i,"Tilt")), p.parameters.getParameter(p.pointId(i,"External")), p.parameters.getParameter(p.pointId(i,"Timing")),p.parameters.getParameter(p.pointId(i,"KillLow")),p.parameters.getParameter(p.pointId(i,"KillHigh")),p.parameters.getParameter(p.pointId(i,"KillSlope"))};
         }
         killHeader.setInterceptsMouseClicks(false, true);
         killMode.setName("Kill mode");
@@ -81,6 +82,9 @@ public:
             const auto& p = points[i];
             Snapshot next {read(p.created) >= 0.5f, read(p.bypass) >= 0.5f, read(p.frequency), read(p.gain), read(p.q), killed[i], prismEq::filterType(juce::roundToInt(read(p.type))), juce::roundToInt(read(p.slope)), prismEq::channelMode(juce::roundToInt(read(p.channel)))};
             next.tilt=read(p.tilt);
+            next.killLow=read(p.killLow); next.killHigh=read(p.killHigh);next.killSlope=juce::roundToInt(read(p.killSlope));
+            const bool rangeType=next.type==prismEq::FilterType::kill;
+            if(rangeType) { next.hz=prismEq::killBands::centre(next.killLow,next.killHigh);next.gain=0;next.killed=next.killed || !assignedKillPoints[i]; }
             next.timing=prismEq::timingMode(juce::roundToInt(read(p.timing)));
             // Quantise only the display to 1% to reduce response path rebuilds.
             next.weight=next.created && !next.bypass ? std::clamp(std::round(processor.getTimingWeight(static_cast<int>(i))*100.0f)*0.01f,0.0f,1.0f) : 1.0f;
@@ -89,7 +93,7 @@ public:
             if (next.created)
                 anchorsChanged |= baseHz[i] != next.hz || baseGain[i] != next.gain;
             baseHz[i] = next.hz; baseGain[i] = next.gain;
-            if (next.created)
+            if (next.created && !rangeType)
             {
                 const auto effective = [this, i](Param* param, const char* field, float base)
                 {
@@ -102,10 +106,11 @@ public:
                 next.q = effective(p.q, "Q", next.q);
                 if (next.type==prismEq::FilterType::tilt) next.tilt=effective(p.tilt,"Tilt",next.tilt);
             }
+            if(rangeType) next.weight=1.0f;
             next.dynamic=read(p.dynamic)>=0.5f && prismEq::usesGain(next.type);
             next.dynamicOffset=next.dynamic && next.created && !next.bypass && !next.killed ? processor.getDynamicOffset(static_cast<int>(i)) : 0.0f;
             const auto& old = snapshots[i];
-            changed = changed || next.created != old.created || next.bypass != old.bypass || next.hz != old.hz || next.gain != old.gain || next.q != old.q || next.killed != old.killed || next.type != old.type || next.slope != old.slope || next.channel != old.channel || next.dynamic != old.dynamic || next.dynamicOffset != old.dynamicOffset || next.tilt != old.tilt || next.timing != old.timing || next.weight != old.weight;
+            changed = changed || next.created != old.created || next.bypass != old.bypass || next.hz != old.hz || next.gain != old.gain || next.q != old.q || next.killed != old.killed || next.type != old.type || next.slope != old.slope || next.channel != old.channel || next.dynamic != old.dynamic || next.dynamicOffset != old.dynamicOffset || next.tilt != old.tilt || next.timing != old.timing || next.weight != old.weight || next.killLow!=old.killLow || next.killHigh!=old.killHigh || next.killSlope!=old.killSlope;
             snapshots[i] = next;
             if (!next.created && selection[i]) { selection[i]=false; changed=true; }
         }
@@ -115,6 +120,7 @@ public:
         }
         if (selected >= 0) {
             const auto& point = snapshots[static_cast<size_t>(selected)];
+            if(point.type==prismEq::FilterType::kill && processor.getSoloPoint()==selected) processor.setSoloPoint(-1);
             const bool heightChanged=pointPanel.setDynamicVisible(point.dynamic);
             const bool widthChanged=pointPanel.refreshFilterControls(point.type,point.slope,point.killed);
             if (heightChanged || widthChanged) placePanel();
@@ -145,7 +151,7 @@ public:
     {
         constexpr int pitch = 46, buttonWidth = 41, height = 26;
         constexpr int modeSpace=21;
-        killHeader.setBounds(329, 13, modeSpace+pitch*(prismEq::killCount-1)+buttonWidth, height);
+        killHeader.setBounds(283, 13, modeSpace+pitch*(prismEq::killCount-1)+buttonWidth, height);
         killMode.setBounds(0,0,16,height);
         for (int i = 0; i < prismEq::killCount; ++i)
         {
@@ -203,6 +209,9 @@ public:
             {
                 curvesDirty=false;
                 std::array<prismEq::FilterDesign, prismEq::pointCount> coeffs {};
+                std::array<prismEq::killBands::Design,prismEq::pointCount> killDesigns{};
+                std::array<prismEq::killBands::Range,prismEq::pointCount> killedRanges{};
+                size_t killedRangeCount=0;
                 for (auto& path : responsePaths) path.clear();
                 combinedResponse.clear();
                 for (auto& path : channelResponses) path.clear();
@@ -213,17 +222,30 @@ public:
                     showMS |= p.channel==prismEq::ChannelMode::mid || p.channel==prismEq::ChannelMode::side;
                 }
                 for (size_t i=0; i<points.size(); ++i)
-                    if (snapshots[i].created) { const auto& p=snapshots[i]; coeffs[i]=prismEq::design(rate,p.hz,std::clamp(p.gain+p.dynamicOffset,prismEq::minGain,prismEq::maxGain),p.q,p.killed,p.type,p.slope,p.tilt); }
-                const bool weighted=std::any_of(snapshots.begin(),snapshots.end(),[](const auto& p) { return p.created && p.weight!=1.0f; });
+                    if (snapshots[i].created) {
+                        const auto& p=snapshots[i];
+                        if(p.type==prismEq::FilterType::kill) {
+                            if(p.killed) {
+                                killDesigns[i]=prismEq::killBands::design(rate,p.killLow,p.killHigh,p.killSlope);
+                                if(!p.bypass && prismEq::effectiveChannel(p.channel,mono)==prismEq::ChannelMode::stereo)
+                                    killedRanges[killedRangeCount++]=prismEq::killBands::range(rate,p.killLow,p.killHigh);
+                            }
+                        } else coeffs[i]=prismEq::design(rate,p.hz,std::clamp(p.gain+p.dynamicOffset,prismEq::minGain,prismEq::maxGain),p.q,p.killed,p.type,p.slope,p.tilt);
+                    }
+                const bool anyRange=std::any_of(snapshots.begin(),snapshots.end(),[](const auto& p){return p.created && !p.bypass && p.killed && p.type==prismEq::FilterType::kill;});
+                const bool fullKill=prismEq::killBands::coversAll(rate,killedRanges,killedRangeCount);
                 const int columns = juce::jmax(1,juce::roundToInt(area.getWidth()));
                 // Include exact notch centres in addition to the pixel grid so a
                 // narrow kill cannot fall between two response samples.
                 auto& positions = responsePositions;
                 positions.clear();
-                positions.reserve(static_cast<size_t>(columns+1+prismEq::pointCount));
+                positions.reserve(static_cast<size_t>(columns+1+2*prismEq::pointCount));
                 for (int col=0; col<=columns; ++col) positions.push_back(static_cast<float>(col)/static_cast<float>(columns));
-                for (const auto& p : snapshots)
-                    if (p.created && (p.killed || p.type == prismEq::FilterType::notch || p.type == prismEq::FilterType::bandPass)) positions.push_back(prismEq::frequencyPosition(std::min(p.hz,static_cast<float>(prismEq::frequencyLimit(rate)))));
+                for (const auto& p : snapshots) if(p.created) {
+                    if(p.type==prismEq::FilterType::kill) {
+                        positions.push_back(prismEq::frequencyPosition(p.killLow));positions.push_back(prismEq::frequencyPosition(p.killHigh));
+                    } else if(p.killed || p.type == prismEq::FilterType::notch || p.type == prismEq::FilterType::bandPass) positions.push_back(prismEq::frequencyPosition(std::min(p.hz,static_cast<float>(prismEq::frequencyLimit(rate)))));
+                }
                 if (positions.size() > static_cast<size_t>(columns+1))
                 {
                     std::sort(positions.begin(),positions.end());
@@ -237,24 +259,28 @@ public:
                     double total=0.0;
                     prismEq::StereoResponse matrix;
                     const bool selective=showLR || showMS;
-                    const auto z=(selective || weighted) ? std::polar(1.0,-2.0*prismEq::pi*hz/rate) : prismEq::Complex{1,0};
-                    for (size_t i=0; i<points.size(); ++i)
+                    const auto z=std::polar(1.0,-2.0*prismEq::pi*hz/rate);
+                    // Match DSP ordering: normal EQ, then dedicated range Kill filters.
+                    for(int pass=0;pass<2;++pass) for (size_t i=0; i<points.size(); ++i)
                     {
                         if (!snapshots[i].created) continue;
                         const auto& point=snapshots[i];
+                        const bool rangeType=point.type==prismEq::FilterType::kill;
+                        if(rangeType!=(pass==1)) continue;
                         auto response=prismEq::Complex{1,0};
-                        if (selective || point.weight!=1.0f)
+                        if(rangeType) response=killDesigns[i].transfer(z);
+                        else if (selective || point.weight!=1.0f)
                         {
                             response=coeffs[i].transfer(z);
                             if (point.weight!=1.0f) response=prismEq::weightedTransfer(response,point.weight);
                         }
-                        const double db=point.weight==1.0f?coeffs[i].responseDb(rate,hz):10.0*std::log10(std::max(1.0e-30,std::norm(response)));
+                        const double db=rangeType || point.weight!=1.0f?10.0*std::log10(std::max(1.0e-30,std::norm(response))):coeffs[i].responseDb(rate,hz);
                         if (!point.bypass && !(mono && point.channel==prismEq::ChannelMode::side))
                         {
                             if (selective) matrix.append(response,point.channel);
                             else total+=db;
                         }
-                        const float y=yFor(static_cast<float>(db));
+                        const float y=yFor(rangeType?std::max(prismEq::minGain,static_cast<float>(db)):static_cast<float>(db));
                         if (n==0.0f) responsePaths[i].startNewSubPath(x,y); else responsePaths[i].lineTo(x,y);
                     }
                     if (selective)
@@ -262,16 +288,27 @@ public:
                         for (int ch=0;ch<4;++ch)
                         {
                             if (ch<2 ? !showLR : !showMS) continue;
-                            const float y=yFor(static_cast<float>(matrix.responseDb(ch)));
+                            const float db=fullKill?prismEq::minGain:static_cast<float>(matrix.responseDb(ch));
+                            const float y=yFor(anyRange?std::max(prismEq::minGain,db):db);
                             if (n==0.0f) channelResponses[ch].startNewSubPath(x,y); else channelResponses[ch].lineTo(x,y);
                         }
                     }
                     else
                     {
-                        const float y=yFor(static_cast<float>(total));
+                        const float db=fullKill?prismEq::minGain:static_cast<float>(total);
+                        const float y=yFor(anyRange?std::max(prismEq::minGain,db):db);
                         if (n==0.0f) combinedResponse.startNewSubPath(x,y); else combinedResponse.lineTo(x,y);
                     }
                 }
+            }
+            // Show the editable range even when its assigned switch is off.
+            for(int i=0;i<prismEq::pointCount;++i) {
+                const auto& p=snapshots[static_cast<size_t>(i)];
+                if(!p.created || p.type!=prismEq::FilterType::kill) continue;
+                const float a=xFor(std::min(p.killLow,p.killHigh)), b=xFor(std::max(p.killLow,p.killHigh));
+                const auto colour=pointColour(i);
+                g.setColour(colour.withAlpha(p.killed && !p.bypass?0.12f:0.035f)); g.fillRect(a,area.getY(),b-a,area.getHeight());
+                g.setColour(colour.withAlpha(p.bypass?0.22f:0.55f));g.drawLine(a,area.getY(),a,area.getBottom());g.drawLine(b,area.getY(),b,area.getBottom());
             }
             if (visible(PrismAudioProcessor::individualCurves)) for (size_t i=0; i<points.size(); ++i)
                 if (snapshots[i].created) { g.setColour(pointColour(static_cast<int>(i)).withAlpha(snapshots[i].bypass ? 0.25f : 0.65f)); g.strokePath(responsePaths[i],juce::PathStrokeType(1.0f)); }
@@ -328,8 +365,12 @@ public:
         {
             if (!selection[i] || !snapshots[i].created) continue;
             auto& p=points[i]; draggingPoints[i]=true;
-            startFrequencies[i]=prismEq::frequencyPosition(read(p.frequency)); startGains[i]=read(p.gain);
-            p.frequency->beginChangeGesture(); p.gain->beginChangeGesture();
+            draggingKillRanges[i]=snapshots[i].type==prismEq::FilterType::kill;
+            if(draggingKillRanges[i]) {
+                startKillLow[i]=prismEq::frequencyPosition(read(p.killLow));startKillHigh[i]=prismEq::frequencyPosition(read(p.killHigh));
+                startFrequencies[i]=(startKillLow[i]+startKillHigh[i])*.5f;
+                p.killLow->beginChangeGesture();p.killHigh->beginChangeGesture();
+            } else { startFrequencies[i]=prismEq::frequencyPosition(read(p.frequency)); startGains[i]=read(p.gain);p.frequency->beginChangeGesture(); p.gain->beginChangeGesture(); }
         }
         helpFor(index);
     }
@@ -348,7 +389,8 @@ public:
         {
             // Frequencies above the current Nyquist limit can exist in saved parameters.
             const float start=std::min(startFrequencies[i],limit);
-            minX=std::max(minX,-start); maxX=std::min(maxX,limit-start);
+            if(draggingKillRanges[i]) { minX=std::max(minX,-std::min(startKillLow[i],startKillHigh[i]));maxX=std::min(maxX,1.0f-std::max(startKillLow[i],startKillHigh[i])); }
+            else { minX=std::max(minX,-start); maxX=std::min(maxX,limit-start); }
             if (moveGain && prismEq::usesGain(snapshots[i].type))
             { minY=std::max(minY,prismEq::minGain-startGains[i]); maxY=std::min(maxY,prismEq::maxGain-startGains[i]); }
         }
@@ -356,7 +398,7 @@ public:
         const float dy=std::clamp(-scale*delta.y*(prismEq::maxGain-prismEq::minGain)/area.getHeight(),minY,maxY);
         const bool snap=processor.isNoteSnapEnabled();
         const bool single=std::count(draggingPoints.begin(),draggingPoints.end(),true)==1;
-        if (snap && !single && (delta.x!=0.0f || frequencyDragged))
+        if (snap && (!single || draggingKillRanges[primary]) && (delta.x!=0.0f || frequencyDragged))
         {
             const float start=std::min(startFrequencies[primary],limit);
             dx=std::clamp(prismEq::frequencyPosition(graphFrequency(start+dx))-start,minX,maxX);
@@ -365,11 +407,12 @@ public:
         {
             frequencyDragged=true;
             for (size_t i=0;i<points.size();++i) if (draggingPoints[i] && snapshots[i].created)
-                change(points[i].frequency,single ? graphFrequency(startFrequencies[i]+scale*delta.x/area.getWidth())
-                    : std::min(static_cast<float>(prismEq::frequencyLimit(rate)),prismEq::frequencyAt(std::min(startFrequencies[i],limit)+dx)));
+                { if(draggingKillRanges[i]) {change(points[i].killLow,prismEq::frequencyAt(startKillLow[i]+dx));change(points[i].killHigh,prismEq::frequencyAt(startKillHigh[i]+dx));}
+                  else change(points[i].frequency,single ? graphFrequency(startFrequencies[i]+scale*delta.x/area.getWidth())
+                    : std::min(static_cast<float>(prismEq::frequencyLimit(rate)),prismEq::frequencyAt(std::min(startFrequencies[i],limit)+dx))); }
         }
         if (moveGain) for (size_t i=0;i<points.size();++i)
-            if (draggingPoints[i] && snapshots[i].created && prismEq::usesGain(snapshots[i].type))
+            if (draggingPoints[i] && !draggingKillRanges[i] && snapshots[i].created && prismEq::usesGain(snapshots[i].type))
                 change(points[i].gain,std::clamp(startGains[i]+dy,prismEq::minGain,prismEq::maxGain));
         refresh(); helpFor(dragIndex);
     }
@@ -378,7 +421,7 @@ public:
     {
         if (!e.mods.isLeftButtonDown() || e.mods.isPopupMenu() || e.mods.isCtrlDown()) return;
         endDrag(); refresh(); const int existing=hit(e.position);
-        if (existing>=0) { write(points[static_cast<size_t>(existing)].gain,0.0f); refresh(); if (selected >= 0) placePanel(); helpFor(existing); return; }
+        if (existing>=0) { if (snapshots[static_cast<size_t>(existing)].type!=prismEq::FilterType::kill) write(points[static_cast<size_t>(existing)].gain,0.0f); refresh(); if (selected >= 0) placePanel(); helpFor(existing); return; }
         if (!plot().contains(e.position)) return;
         for (int i=0;i<prismEq::pointCount;++i)
         {
@@ -388,7 +431,7 @@ public:
             write(p.frequency,graphFrequency((e.position.x-plot().getX())/plot().getWidth()));
             write(p.gain,std::clamp(prismEq::maxGain-(e.position.y-plot().getY())/plot().getHeight()*(prismEq::maxGain-prismEq::minGain),prismEq::minGain,prismEq::maxGain));
             write(p.q,0.70710678f); write(p.type,0.0f); write(p.slope,1.0f); write(p.channel,0.0f); write(p.dynamic,0.0f);
-            for (const auto* field : {"Threshold","Range","Attack","Release","Tilt","External","Timing"})
+            for (const auto* field : {"Threshold","Range","Attack","Release","Tilt","External","Timing","KillLow","KillHigh","KillSlope"})
             { auto* param=processor.parameters.getParameter(processor.pointId(i,field)); write(param,param->convertFrom0to1(param->getDefaultValue())); }
             write(p.bypass,0.0f); write(p.created,1.0f); refresh(); selectPoint(i); helpFor(i); return;
         }
@@ -399,13 +442,28 @@ public:
         const int index=hit(e.position); if (index<0 || wheel.deltaY==0.0f) return;
         if (selected != index) selectPoint(index,selection[static_cast<size_t>(index)]);
         const auto& snapshot = snapshots[static_cast<size_t>(index)];
+        if (snapshot.type==prismEq::FilterType::kill)
+        {
+            for (size_t i=0;i<points.size();++i)
+            {
+                if (!selection[i] || !snapshots[i].created || snapshots[i].type!=prismEq::FilterType::kill) continue;
+                auto& p=points[i];
+                const float low=read(p.killLow),high=read(p.killHigh);
+                const auto next=prismEq::killRangeEdit::scrollWidth(low,high,wheel.deltaY,e.mods.isShiftDown());
+                if (next.first==low && next.second==high) continue;
+                p.killLow->beginChangeGesture(); p.killHigh->beginChangeGesture();
+                change(p.killLow,next.first); change(p.killHigh,next.second);
+                p.killHigh->endChangeGesture(); p.killLow->endChangeGesture();
+            }
+            refresh(); helpFor(index); repaint(); return;
+        }
         if (!snapshot.killed && !prismEq::usesQ(snapshot.type,snapshot.slope)) { helpFor(index); return; }
         const float scale=e.mods.isShiftDown()?0.2f:1.0f;
         float minFactor=0.0f,maxFactor=prismEq::maxQ/prismEq::minQ;
         for (size_t i=0;i<points.size();++i) if (selection[i] && snapshots[i].created)
         {
             const auto& band=snapshots[i];
-            if (!band.killed && !prismEq::usesQ(band.type,band.slope)) continue;
+            if (band.type==prismEq::FilterType::kill || (!band.killed && !prismEq::usesQ(band.type,band.slope))) continue;
             const float currentQ=read(points[i].q);
             minFactor=std::max(minFactor,prismEq::minQ/currentQ); maxFactor=std::min(maxFactor,prismEq::maxQ/currentQ);
         }
@@ -413,7 +471,7 @@ public:
         for (size_t i=0;i<points.size();++i) if (selection[i] && snapshots[i].created)
         {
             const auto& band=snapshots[i]; auto& p=points[i];
-            if (band.killed || prismEq::usesQ(band.type,band.slope))
+            if (band.type!=prismEq::FilterType::kill && (band.killed || prismEq::usesQ(band.type,band.slope)))
                 write(p.q,std::clamp(read(p.q)*factor,prismEq::minQ,prismEq::maxQ));
         }
         refresh(); helpFor(index); repaint();
@@ -446,8 +504,8 @@ private:
         else return false;
         updateSpectrum(); repaint(); return true;
     }
-    struct Point { Param *created=nullptr,*bypass=nullptr,*frequency=nullptr,*gain=nullptr,*q=nullptr,*type=nullptr,*slope=nullptr,*channel=nullptr,*dynamic=nullptr,*tilt=nullptr,*external=nullptr,*timing=nullptr; };
-    struct Snapshot { bool created=false,bypass=false; float hz=1000.0f,gain=0.0f,q=0.70710678f; bool killed=false; prismEq::FilterType type=prismEq::FilterType::bell; int slope=1; prismEq::ChannelMode channel=prismEq::ChannelMode::stereo; bool dynamic=false; float dynamicOffset=0,tilt=100; prismEq::TimingMode timing=prismEq::TimingMode::all; float weight=1; };
+    struct Point { Param *created=nullptr,*bypass=nullptr,*frequency=nullptr,*gain=nullptr,*q=nullptr,*type=nullptr,*slope=nullptr,*channel=nullptr,*dynamic=nullptr,*tilt=nullptr,*external=nullptr,*timing=nullptr,*killLow=nullptr,*killHigh=nullptr,*killSlope=nullptr; };
+    struct Snapshot { bool created=false,bypass=false; float hz=1000.0f,gain=0.0f,q=0.70710678f; bool killed=false; prismEq::FilterType type=prismEq::FilterType::bell; int slope=1; prismEq::ChannelMode channel=prismEq::ChannelMode::stereo; bool dynamic=false; float dynamicOffset=0,tilt=100; prismEq::TimingMode timing=prismEq::TimingMode::all; float weight=1; float killLow=200,killHigh=2000; int killSlope=1; };
     class KillButton final : public juce::ToggleButton
     {
     public:
@@ -520,29 +578,41 @@ private:
     static constexpr std::array<const char*,4> responseNames {{ "L", "R", "M", "S" }};
     static constexpr std::array<unsigned int,4> responseColours {{ 0xff75c9ec,0xfff0a469,0xff92d18a,0xffc9a2ef }};
     std::vector<float> responsePositions;
+    std::array<bool,prismEq::pointCount> assignedKillPoints{};
+    static juce::String assignmentCaption(int a)
+    {
+        return a>0 && a<=prismEq::pointCount ? "P"+juce::String(a) : juce::String("-");
+    }
+    bool validKillAssignment(int a) const
+    {
+        return a>0 && a<=prismEq::pointCount && read(points[static_cast<size_t>(a-1)].created)>=0.5f;
+    }
     std::array<bool, prismEq::pointCount> refreshKills()
     {
         killMode.setToggleState(processor.isKillToggleMode(),juce::dontSendNotification);
         std::array<int, prismEq::killCount> assignments {};
         std::array<bool, prismEq::killCount> enabled {};
+        assignedKillPoints.fill(false);
 
         for (int i = 0; i < prismEq::killCount; ++i)
         {
             auto& k = kills[static_cast<size_t>(i)];
             const int a = juce::roundToInt(read(k.assignment));
-            const bool valid = a > 0 && a <= prismEq::pointCount && read(points[static_cast<size_t>(a-1)].created) >= 0.5f;
+            const bool valid = validKillAssignment(a);
             assignments[static_cast<size_t>(i)] = valid ? a : 0;
+            if(valid) assignedKillPoints[static_cast<size_t>(a-1)]=true;
             const auto animated = processor.getSequencerAnimatedNormalised(processor.killId(i,"Enabled"));
             const bool active = valid && (animated ? *animated >= 0.5f : (read(k.enabled) >= 0.5f || processor.isKillHeld(i)));
             enabled[static_cast<size_t>(i)] = active;
             const auto ink = valid ? pointColour(a-1) : prismTheme::colour(processor.componentPalette(),prismTheme::text);
             const auto caption = "KILL " + juce::String(i+1);
-            const auto pointCaption = valid ? "P" + juce::String(a) : juce::String("-");
+            const auto pointCaption = valid ? assignmentCaption(a) : juce::String("-");
             if (k.button.pointCaption != pointCaption) { k.button.pointCaption = pointCaption; k.button.repaint(); }
             if (k.button.pointInk != ink) { k.button.pointInk = ink; k.button.repaint(); }
             if (k.button.getButtonText() != caption) k.button.setButtonText(caption);
             k.button.setToggleState(active, juce::dontSendNotification);
-            k.button.setTooltip("KILL " + juce::String(i+1) + (valid ? " | Reject Point " + juce::String(a) + "'s frequency region; right-click to assign." : " | Assign an EQ point to reject its frequency region."));
+            const auto help=valid ? " | Reject Point " + juce::String(a) + "'s frequency region; right-click to assign." : " | Assign an EQ point.";
+            k.button.setTooltip("KILL " + juce::String(i+1) + help);
             const int bank = processor.assignedSequencerBank(prismfx::sequencer::killTargetChoice(i));
             k.drag.setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
         }
@@ -551,7 +621,7 @@ private:
     void assignKill(int slot, int point)
     {
         auto& k = kills[static_cast<size_t>(slot)];
-        if (point > 0 && read(points[static_cast<size_t>(point-1)].created) < 0.5f) return;
+        if (point != 0 && !validKillAssignment(point)) return;
         if (juce::roundToInt(read(k.assignment)) == point) return;
         processor.setKillHeld(slot,false); write(k.enabled,0.0f); write(k.assignment,static_cast<float>(point)); refresh();
     }
@@ -566,7 +636,7 @@ private:
     {
         auto& k = kills[static_cast<size_t>(slot)];
         const int a = juce::roundToInt(read(k.assignment));
-        if (a <= 0 || a > prismEq::pointCount || read(points[static_cast<size_t>(a-1)].created) < 0.5f) { killMenu(slot); return; }
+        if (!validKillAssignment(a)) { killMenu(slot); return; }
         if (processor.isKillToggleMode()) write(k.enabled, read(k.enabled) >= 0.5f ? 0.0f : 1.0f);
         else processor.setKillHeld(slot,true);
         refresh();
@@ -579,7 +649,7 @@ private:
         m.addItem(1,"Unassign",current != 0,current == 0);
         for (int i=0;i<prismEq::pointCount;++i)
             if (read(points[static_cast<size_t>(i)].created) >= 0.5f)
-                m.addItem(i+2,"Point " + juce::String(i+1) + " - " + juce::String(read(points[static_cast<size_t>(i)].frequency),1) + " Hz",true,current==i+1);
+                m.addItem(i+2,"Point " + juce::String(i+1) + " - " + (snapshots[static_cast<size_t>(i)].type==prismEq::FilterType::kill?juce::String("Kill range"):juce::String(read(points[static_cast<size_t>(i)].frequency),1) + " Hz"),true,current==i+1);
         juce::Component::SafePointer<PrismEQGraph> safe(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&kills[static_cast<size_t>(slot)].button),[safe,slot](int result)
         { if (safe != nullptr && result > 0) safe->assignKill(slot,result-1); });
@@ -590,7 +660,7 @@ private:
         if (index<0 || index>=prismEq::pointCount || area.isEmpty()) return;
         const auto& p=snapshots[static_cast<size_t>(index)];
         // A Side audition on a mono bus is silent; do not show a pass region.
-        if (!p.created || (mono && p.channel==prismEq::ChannelMode::side)) return;
+        if (!p.created || p.type==prismEq::FilterType::kill || (mono && p.channel==prismEq::ChannelMode::side)) return;
         if (index!=soloIndex || rate!=soloRate || p.hz!=soloHz || p.q!=soloQ || area!=soloArea)
         {
             soloIndex=index; soloRate=rate; soloHz=p.hz; soloQ=p.q; soloArea=area;
@@ -677,7 +747,8 @@ private:
     bool fine=false, frequencyDragged=false;
     juce::Point<float> dragOrigin;
     std::array<bool,prismEq::pointCount> selection {}, draggingPoints {};
-    std::array<float,prismEq::pointCount> startFrequencies {},startGains {};
+    std::array<float,prismEq::pointCount> startFrequencies {},startGains {},startKillLow{},startKillHigh{};
+    std::array<bool,prismEq::pointCount> draggingKillRanges{};
     PrismEQPointPanel pointPanel;
     void toggleSelection(int index)
     {
@@ -736,7 +807,7 @@ private:
         if (selected == index) dismissPointControls(true);
         selection[static_cast<size_t>(index)]=false;
         // Explicit deletion frees the slot and its point-specific CC mappings.
-        for (const auto* field : {"Created", "Bypass", "Frequency", "Gain", "Q", "Type", "Slope", "Channel", "Dynamic", "Threshold", "Range", "Attack", "Release", "Tilt", "External", "Timing"})
+        for (const auto* field : {"Created", "Bypass", "Frequency", "Gain", "Q", "Type", "Slope", "Channel", "Dynamic", "Threshold", "Range", "Attack", "Release", "Tilt", "External", "Timing", "KillLow", "KillHigh", "KillSlope"})
             processor.clearMidiLearn(processor.pointId(index, field));
         // Clear all target slots belonging to the deleted point before recycling its ID.
         const int first = prismfx::sequencer::pointTargetChoice(index, 0);
@@ -783,7 +854,12 @@ private:
         const auto& p=snapshots[static_cast<size_t>(i)];
         return graphPosition(i,p.hz,std::clamp(p.gain+p.dynamicOffset,prismEq::minGain,prismEq::maxGain));
     }
-    static juce::Colour pointColour(int i) { return juce::Colour::fromHSV(std::fmod(0.55f+static_cast<float>(i)*0.61803399f,1.0f),0.60f,0.91f,1.0f); }
+    static juce::Colour pointColour(int i)
+    {
+        // Point/band 5 must be distinguishable from the active Kill red.
+        if (i == 4) return juce::Colour(0xfff58e32);
+        return juce::Colour::fromHSV(std::fmod(0.55f+static_cast<float>(i)*0.61803399f,1.0f),0.60f,0.91f,1.0f);
+    }
     int hit(juce::Point<float> pos) const
     {
         if (selected>=0 && snapshots[static_cast<size_t>(selected)].created && position(selected).getDistanceFrom(pos)<=9.0f) return selected;
@@ -870,7 +946,7 @@ private:
     void endDrag()
     {
         for (size_t i=0;i<points.size();++i) if (draggingPoints[i])
-        { points[i].frequency->endChangeGesture(); points[i].gain->endChangeGesture(); draggingPoints[i]=false; }
+        { if(draggingKillRanges[i]) {points[i].killLow->endChangeGesture();points[i].killHigh->endChangeGesture();} else {points[i].frequency->endChangeGesture(); points[i].gain->endChangeGesture();} draggingPoints[i]=false;draggingKillRanges[i]=false; }
         dragIndex=-1;
     }
     void helpFor(int i)
@@ -878,6 +954,10 @@ private:
         setMouseCursor(i>=0?juce::MouseCursor::DraggingHandCursor:juce::MouseCursor::NormalCursor);
         if (i<0) { showHelp(getTooltip()); return; }
         const auto& p=snapshots[static_cast<size_t>(i)];
+        if(p.type==prismEq::FilterType::kill) {
+            const auto low=std::min(p.killLow,p.killHigh),high=std::max(p.killLow,p.killHigh);
+            showHelp("POINT "+juce::String(i+1)+" | Kill, "+(low<=prismEq::minHz?juce::String("DC"):juce::String(low,1)+" Hz")+" - "+(high>=prismEq::maxHz?juce::String("Nyquist"):juce::String(high,1)+" Hz")+(p.bypass?" (bypassed)":p.killed?" (killed)":" (ready)")+". Drag to move; scroll width.");return;
+        }
         auto detail = juce::String(prismEq::filterNames[static_cast<size_t>(p.type)]) + ", " + juce::String(p.hz,1) + " Hz";
         if (prismEq::usesGain(p.type)) detail += ", " + juce::String(p.gain,2) + " dB";
         if (prismEq::usesSlope(p.type)) detail += ", " + juce::String(prismEq::slopeDb[static_cast<size_t>(std::clamp(p.slope,0,4))]) + " dB/oct";
@@ -894,7 +974,7 @@ private:
     }
     void toggleSolo(int index)
     {
-        if (index!=selected || !snapshots[static_cast<size_t>(index)].created) return;
+        if (index!=selected || !snapshots[static_cast<size_t>(index)].created || snapshots[static_cast<size_t>(index)].type==prismEq::FilterType::kill) return;
         processor.setSoloPoint(processor.getSoloPoint()==index ? -1 : index);
         pointPanel.refreshChannelAndSolo(); repaint();
     }
@@ -931,7 +1011,7 @@ private:
         for (int slot=0;slot<prismEq::killCount;++slot)
         {
             const int a=juce::roundToInt(read(kills[static_cast<size_t>(slot)].assignment));
-            m.addItem(slot+1,"Kill " + juce::String(slot+1) + (a>0 ? " (P" + juce::String(a) + ")" : ""),true,a==i+1);
+            m.addItem(slot+1,"Kill " + juce::String(slot+1) + (a>0 ? " (" + assignmentCaption(a) + ")" : ""),true,a==i+1);
         }
         juce::Component::SafePointer<PrismEQGraph> safe(this);
         m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),[safe,i](int result)
@@ -943,27 +1023,27 @@ private:
     void menu(int i)
     {
         juce::PopupMenu m; m.setLookAndFeel(&getLookAndFeel());
-        m.addItem(1,read(points[static_cast<size_t>(i)].bypass)>=0.5f?"Enable point":"Bypass point"); m.addItem(2,"Reset gain");
+        m.addItem(1,read(points[static_cast<size_t>(i)].bypass)>=0.5f?"Enable point":"Bypass point"); m.addItem(2,"Reset gain",snapshots[static_cast<size_t>(i)].type!=prismEq::FilterType::kill);
         juce::PopupMenu kill;
         for (int slot=0;slot<prismEq::killCount;++slot)
         {
             const int a=juce::roundToInt(read(kills[static_cast<size_t>(slot)].assignment));
-            kill.addItem(10+slot,"Kill " + juce::String(slot+1) + (a>0 ? " (P" + juce::String(a) + ")" : ""),true,a==i+1);
+            kill.addItem(10+slot,"Kill " + juce::String(slot+1) + (a>0 ? " (" + assignmentCaption(a) + ")" : ""),true,a==i+1);
         }
         m.addSubMenu("Assign to Kill switch",kill);
-        m.addItem(4,"Solo band",true,processor.getSoloPoint()==i);
+        m.addItem(4,"Solo band",snapshots[static_cast<size_t>(i)].type!=prismEq::FilterType::kill,processor.getSoloPoint()==i);
         const bool dynamicEnabled=read(points[static_cast<size_t>(i)].dynamic)>=0.5f;
-        m.addItem(6,"Dynamic EQ",dynamicEnabled || prismEq::usesGain(snapshots[static_cast<size_t>(i)].type),dynamicEnabled);
+        m.addItem(6,"Dynamic EQ",snapshots[static_cast<size_t>(i)].type!=prismEq::FilterType::kill && (dynamicEnabled || prismEq::usesGain(snapshots[static_cast<size_t>(i)].type)),dynamicEnabled);
         const bool external=read(points[static_cast<size_t>(i)].external)>=0.5f;
         juce::PopupMenu detector;
         detector.addItem(7,"Internal input",true,!external);
         detector.addItem(8,"External sidechain",true,external);
-        m.addSubMenu("Dynamic EQ detector",detector,dynamicEnabled);
+        m.addSubMenu("Dynamic EQ detector",detector,dynamicEnabled && snapshots[static_cast<size_t>(i)].type!=prismEq::FilterType::kill);
         juce::PopupMenu timingMenu;
         const int currentTiming=juce::roundToInt(read(points[static_cast<size_t>(i)].timing));
         for (int choice=0;choice<3;++choice)
             timingMenu.addItem(30+choice,prismEq::timingNames[static_cast<size_t>(choice)],true,currentTiming==choice);
-        m.addSubMenu("Signal part",timingMenu);
+        m.addSubMenu("Signal part",timingMenu,snapshots[static_cast<size_t>(i)].type!=prismEq::FilterType::kill);
         m.addItem(5,"Snap to Note",true,processor.isNoteSnapEnabled());
         addFreezeMenu(m);
         addDisplayMenu(m);

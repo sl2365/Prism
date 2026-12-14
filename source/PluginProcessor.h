@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 #include "PrismSequencer.h"
 #include "PrismEQ.h"
+#include "PrismKillBands.h"
 #include "PrismDynamicEQ.h"
 #include "PrismBandSolo.h"
 #include "PrismAutoGain.h"
@@ -165,7 +166,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 14;
+    static constexpr int stateSchemaVersion = 16;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
 
@@ -173,7 +174,7 @@ private:
     {
         struct Point { std::atomic<float>* created = nullptr; std::atomic<float>* bypass = nullptr;
             std::atomic<float>* frequency = nullptr; std::atomic<float>* gain = nullptr; std::atomic<float>* q = nullptr; std::atomic<float>* type = nullptr; std::atomic<float>* slope = nullptr; std::atomic<float>* channel = nullptr;
-            std::atomic<float>* dynamic = nullptr; std::atomic<float>* threshold = nullptr; std::atomic<float>* range = nullptr; std::atomic<float>* attack = nullptr; std::atomic<float>* release = nullptr; std::atomic<float>* tilt = nullptr; std::atomic<float>* external = nullptr; std::atomic<float>* timing = nullptr; };
+            std::atomic<float>* dynamic = nullptr; std::atomic<float>* threshold = nullptr; std::atomic<float>* range = nullptr; std::atomic<float>* attack = nullptr; std::atomic<float>* release = nullptr; std::atomic<float>* tilt = nullptr; std::atomic<float>* external = nullptr; std::atomic<float>* timing = nullptr; std::atomic<float>* killLow = nullptr; std::atomic<float>* killHigh = nullptr; std::atomic<float>* killSlope = nullptr; };
         std::array<Point, prismEq::pointCount> points {};
         std::array<std::atomic<float>*, prismEq::killCount> killAssignment {}, killEnabled {};
         std::atomic<float>* mix = nullptr;
@@ -248,10 +249,13 @@ private:
     std::atomic<unsigned int> graphDisplayMask {defaultGraphDisplay};
     std::atomic<bool> killToggleMode {true};
     std::atomic<unsigned int> heldKills {0u};
+    std::array<prismEq::killBands::Bank,prismEq::pointCount> rangeKills;
+    prismEq::killBands::Mute rangeMute;
+    void installKillPresets();
     prismEq::BandSolo bandSolo;
     prismEq::AutoGain autoGain;
     std::atomic<float> autoGainDb {0.0f};
-    void resetEq() noexcept { for (auto& band : eqBands) band.reset(); for (auto& value : dynamicOffsets) value.store(0.0f, std::memory_order_relaxed); for (auto& value : timingWeights) value.store(1.0f, std::memory_order_relaxed); bandSolo.reset(); autoGain.reset(); autoGainDb.store(0.0f, std::memory_order_relaxed); }
+    void resetEq() noexcept { for (auto& band : eqBands) band.reset(); for (auto& bank : rangeKills) bank.reset(); rangeMute.reset(); for (auto& value : dynamicOffsets) value.store(0.0f, std::memory_order_relaxed); for (auto& value : timingWeights) value.store(1.0f, std::memory_order_relaxed); bandSolo.reset(); autoGain.reset(); autoGainDb.store(0.0f, std::memory_order_relaxed); }
 
     mutable juce::CriticalSection savedParameterStateLock;
     juce::ValueTree savedParameterState;

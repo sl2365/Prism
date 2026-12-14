@@ -1,3 +1,27 @@
+## v1.22.21 — Kill point wheel width
+
+- Scroll up narrows Kill point LOW/HIGH around the geometric centre, down widens; Shift gives one-fifth movement. Clamp at the frequency limits and preserve crossed endpoint ordering. Selected Kill points adjust together; ordinary EQ Q, horizontal drag and independent endpoint knobs remain unchanged. No width menu or new parameter. Rename Wide to Soft (same slope index and DSP). Update graph help, README and AGENTS.md. Standalone C++17 width tests passed 20,000 random cases and seven explicit checks. Preset schema 16 unchanged. Windows build and host GUI verification pending. Resources excluded.
+
+## v1.22.20 — Kill preset installer warning fix
+
+- Explicitly convert the integer Kill assignment ID to float when writing factory preset parameters, resolving MSVC C4244 at PluginProcessor.cpp:481. Assignment values, preset schema 16, DSP and GUI are unchanged. Standalone conversion check and archive comparison passed; Windows build pending. Resources excluded.
+
+## v1.22.19 — Kill EQ preset folder
+
+- Rename the factory Kill Points preset folder to Kill EQ. Existing presets and schema 16 are unchanged; rename an existing Kill Points folder manually before launching to avoid duplicate factory presets. No automatic migration or file deletion. Resources excluded.
+
+## v1.22.18 — Visible Kill range points
+- Add ninth filter type Kill with LOW/HIGH boundaries, Wide/Sharp/Max slope, numbered graph range and existing switch assignments. Replace hidden crossover assignments with actual point-based 3–7 band presets in `Presets/Kill Points`, leaving old files untouched. Preserve the eight original EQ types and their notch Kill override, seven Kill switch IDs, momentary/toggle, MIDI Learn, automation and sequencer routing. Range boundaries and slope saved, automatable and MIDI-learnable; no new direct sequencer destinations. Band solo, dynamics and signal-part weighting are unavailable for Kill ranges. Elliptic SOS target 112 dB rejection with whole-path 20 ms ramps, no new reported latency, exact ramped mute for full stereo/effective-mono coverage, and idle paths skipped. Sharp causal filters ring and take time to settle; graph shows the settled response. Schema 16, no migration. Standalone C++ tests: 300 measured tones across all five layouts and 44.1/48/96/192 kHz, worst settled rejection -111.871 dB; 992 coverage/mute cases, 768 extreme design cases, 2,400 changing-settings/channel cases and 20 full-layout exact mute/restorations. Windows build, host GUI/listening, preset installation and CPU measurement remain unverified. Resources excluded.
+
+## v1.22.17 — Distinguish Point 5 and Kill band 5
+
+- Change only the fifth point/band accent to orange (#F58E32) through the common point-colour function. This updates the associated Kill assignment, graph, keyboard and point controls without changing other point colours, Kill state colours, DSP, presets or state schema. Static source and ZIP checks passed; Windows build and host visual verification pending. Resources excluded.
+
+## v1.22.16 — Seven Kill switches and full-spectrum presets
+
+- Add Kill 7 with the same toggle/momentary, MIDI Learn, host automation and exclusive sequencer targeting as the existing switches; append target choice 93 without shifting other choices. Preserve 41 px buttons and 5 px gaps by moving the header group left 46 px and reducing the logo maximum width to 258 px.
+- Add separate 3/4/5/6/7-band complementary Linkwitz–Riley crossover assignments, phase-compensated summation, 20 ms transitions, exact settled wet mute when all assigned bands are killed and transparent restoration when released. Preserve ordinary point-assigned notch DSP. Install five complete current-schema presets in the portable Kill folder without replacing existing files. Update combined response and right-click assignment menu. State schema 15; no migration. Standalone C++17 tests passed all 992 mask states across four sample rates, 3,808 measured response comparisons, 80 exact mute measurements and 992 exact restorations. Windows VST3 compilation, actual preset installation, GUI and listening checks pending. Resources excluded.
+
 ## v1.22.15 — Centre empty USER selector caption
 
 - Align the empty USER placeholder to the selected-value label origin using a scoped graphics translation. Preserve native placeholder styling, selection behaviour, all control bounds, arrows, colours and audio processing. Update AGENTS.md. Static source and archive checks passed; Windows compilation and host visual verification pending. Resources excluded.
