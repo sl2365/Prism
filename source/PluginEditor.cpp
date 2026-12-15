@@ -1763,7 +1763,7 @@ public:
             power.getProperties().set("midiLearnId", prismfx::sequencer::bankId("sequencerEnabled", choice));
             addAndMakeVisible(power);
         }
-        const std::array<juce::Component*, 32> components
+        const std::array<juce::Component*, 36> components
         {{ &hostSync, &bipolarButton,
            &animateButton, &gateModeButtons[0], &gateModeButtons[1],
            &gateModeButtons[2], &gateModeButtons[3],
@@ -1774,7 +1774,8 @@ public:
            &peakLabel, &moveLabel, &shortGateLabel, &longGateLabel,
            &nudgeLeft, &nudgeRight, &gateNudgeLeft, &gateNudgeRight,
            &rangeLinkButton,
-           &shortGateSlider, &longGateSlider }};
+           &shortGateSlider, &longGateSlider, &gateAttackSlider, &gateReleaseSlider,
+           &gateAttackLabel, &gateReleaseLabel }};
         for (auto* component : components)
             addAndMakeVisible(component);
 
@@ -1796,12 +1797,14 @@ public:
         startSlider.setName("Start");
         endSlider.setName("End");
         rangeLinkButton.setName("Start / End Link");
-        attackSlider.setName("Attack");
-        releaseSlider.setName("Release");
+        attackSlider.setName("SQ ATT");
+        releaseSlider.setName("SQ REL");
         peakSlider.setName("Depth");
         moveSlider.setName("Offset");
         shortGateSlider.setName("Short");
         longGateSlider.setName("Long");
+        gateAttackSlider.setName("GT ATT");
+        gateReleaseSlider.setName("GT REL");
         grid.setName("Steps");
         targets.setName("Targets");
         for (auto* button : { &hostSync, &bipolarButton,
@@ -1890,6 +1893,8 @@ public:
             "Set how much of a step remains open in Short Gate mode");
         longGateSlider.setTooltip(
             "Set how much of a step remains open in Long Gate mode");
+        gateAttackSlider.setTooltip("Smooth the opening edge of each Gate pulse (ms time constant)");
+        gateReleaseSlider.setTooltip("Smooth the closing edge of each Gate pulse (ms time constant)");
         gateModeButtons[0].setTooltip("Gate the input signal before the effect");
         gateModeButtons[1].setTooltip("Gate the effect signal only");
         gateModeButtons[2].setTooltip("Gate the complete output signal");
@@ -1927,16 +1932,18 @@ public:
         };
         configureTargetLabel(startLabel, "START", prismfx::sequencer::bankId("sequencerStart", bankIndex));
         configureTargetLabel(endLabel, "END", prismfx::sequencer::bankId("sequencerEnd", bankIndex));
-        configureTargetLabel(attackLabel, "ATTACK", prismfx::sequencer::bankId("sequencerAttack", bankIndex));
-        configureTargetLabel(releaseLabel, "RELEASE", prismfx::sequencer::bankId("sequencerRelease", bankIndex));
-        attackLabel.setText("ATT", juce::dontSendNotification);
-        releaseLabel.setText("REL", juce::dontSendNotification);
+        configureTargetLabel(attackLabel, "SQ ATT", prismfx::sequencer::bankId("sequencerAttack", bankIndex));
+        configureTargetLabel(releaseLabel, "SQ REL", prismfx::sequencer::bankId("sequencerRelease", bankIndex));
         configureTargetLabel(peakLabel, "DEPTH", prismfx::sequencer::bankId("sequencerPeak", bankIndex));
         configureTargetLabel(moveLabel, "OFFSET", prismfx::sequencer::bankId("sequencerMove", bankIndex));
         configureTargetLabel(shortGateLabel, "SHORT",
                              "sequencerGateShortLength");
         configureTargetLabel(longGateLabel, "LONG",
                              "sequencerGateLongLength");
+        configureTargetLabel(gateAttackLabel, "GT ATT", "sequencerGateAttack");
+        configureTargetLabel(gateReleaseLabel, "GT REL", "sequencerGateRelease");
+        gateAttackLabel.setTooltip(gateAttackSlider.getTooltip());
+        gateReleaseLabel.setTooltip(gateReleaseSlider.getTooltip());
         startLabel.setTooltip(startSlider.getTooltip());
         endLabel.setTooltip(endSlider.getTooltip());
         attackLabel.setTooltip(attackSlider.getTooltip());
@@ -2079,6 +2086,16 @@ public:
         configureKnob(longGateSlider, 0.65, 0.95, 0.01);
         shortGateSlider.setDoubleClickReturnValue(true, 0.50);
         longGateSlider.setDoubleClickReturnValue(true, 0.90);
+        for (auto* slider : { &gateAttackSlider, &gateReleaseSlider })
+        {
+            configureKnob(*slider, 1.0, 100.0, 0.1);
+            slider->setDoubleClickReturnValue(true, 2.0);
+            slider->textFromValueFunction = [](double value)
+            {
+                return juce::String(value, std::abs(value - std::round(value)) < 0.0001 ? 0 : 1) + "ms";
+            };
+            slider->valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
+        }
         configureKnob(peakSlider, -1.0, 1.0, 0.001);
         configureKnob(moveSlider, -1.0, 1.0, 0.001);
         peakSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
@@ -2108,6 +2125,12 @@ public:
         configureSavedReset(moveSlider, prismfx::sequencer::bankId("sequencerMove", bankIndex));
         configureSavedReset(shortGateSlider, "sequencerGateShortLength");
         configureSavedReset(longGateSlider, "sequencerGateLongLength");
+        gateAttackAttachment = makeSliderAttachment("sequencerGateAttack", gateAttackSlider);
+        gateReleaseAttachment = makeSliderAttachment("sequencerGateRelease", gateReleaseSlider);
+        configureSavedReset(gateAttackSlider, "sequencerGateAttack");
+        configureSavedReset(gateReleaseSlider, "sequencerGateRelease");
+        gateAttackSlider.updateText();
+        gateReleaseSlider.updateText();
         linkedRangeLength = juce::jmax(
             1, juce::roundToInt(endSlider.getValue()
                                - startSlider.getValue()));
@@ -2224,6 +2247,8 @@ public:
         update(moveLabel);
         update(shortGateLabel);
         update(longGateLabel);
+        update(gateAttackLabel);
+        update(gateReleaseLabel);
     }
     void timerTick()
     {
@@ -2271,9 +2296,9 @@ public:
         graphics.setColour(timingControlsEnabled
             ? prismTheme::ink(*this, knobLabelColour) : sequencerDisabledText(*this));
         graphics.setFont(juce::FontOptions(10.5f, juce::Font::bold));
-        graphics.drawText("RATE", 335, 11, 60, 13,
+        graphics.drawText("RATE", 301, 11, 52, 13,
                           juce::Justification::centred);
-        graphics.drawText("DIRECTION", 535, 11, 106, 13,
+        graphics.drawText("DIRECTION", 472, 11, 100, 13,
                           juce::Justification::centred);
         graphics.setColour(sequencerControlsEnabled
             ? prismTheme::ink(*this, knobLabelColour) : sequencerDisabledText(*this));
@@ -2291,29 +2316,33 @@ public:
         {
             const auto index = static_cast<size_t>(choice);
             bankPowerButtons[index].setBounds(16, 17 + choice * 20, 16, 16);
-            bankButtons[index].setBounds(34, 15 + choice * 20, 80, 18);
+            bankButtons[index].setBounds(34, 15 + choice * 20, 64, 18);
         }
-        hostSync.setBounds(116, 14, 88, 24);
-        animateButton.setBounds(242, 14, 68, 24);
-        waveformBox.setBounds(115, 45, 90, 20);
-        userSequenceBox.setBounds(231, 45, 90, 20);
-        headingHelpAreas[0].setBounds(335, 11, 56, 13);
-        headingHelpAreas[1].setBounds(535, 11, 106, 13);
-        rateSlider.setBounds(343, 26, 44, 48);
-        startLabel.setBounds(391, 11, 60, 13);
-        startSlider.setBounds(399, 26, 44, 48);
-        rangeLinkButton.setBounds(450, 33, 18, 18);
-        endLabel.setBounds(471, 11, 60, 13);
-        endSlider.setBounds(479, 26, 44, 48);
-        directionBox.setBounds(543, 33, 90, 20);
-        shortGateLabel.setBounds(681, 11, 60, 13);
-        shortGateSlider.setBounds(689, 26, 44, 48);
-        longGateLabel.setBounds(739, 11, 60, 13);
-        longGateSlider.setBounds(747, 26, 44, 48);
-        // Four headerless radio rows in the former Gate Mode cell.
+        hostSync.setBounds(100, 14, 88, 24);
+        animateButton.setBounds(220, 14, 68, 24);
+        waveformBox.setBounds(99, 45, 90, 20);
+        userSequenceBox.setBounds(210, 45, 90, 20);
+        headingHelpAreas[0].setBounds(301, 11, 52, 13);
+        headingHelpAreas[1].setBounds(472, 11, 100, 13);
+        rateSlider.setBounds(305, 26, 44, 48);
+        startLabel.setBounds(353, 11, 52, 13);
+        startSlider.setBounds(357, 26, 44, 48);
+        rangeLinkButton.setBounds(402, 33, 18, 18);
+        endLabel.setBounds(419, 11, 52, 13);
+        endSlider.setBounds(423, 26, 44, 48);
+        directionBox.setBounds(477, 33, 90, 20);
+        shortGateLabel.setBounds(656, 11, 56, 13);
+        shortGateSlider.setBounds(662, 26, 44, 48);
+        longGateLabel.setBounds(714, 11, 56, 13);
+        longGateSlider.setBounds(720, 26, 44, 48);
+        gateAttackLabel.setBounds(771, 11, 58, 13);
+        gateAttackSlider.setBounds(774, 26, 52, 48);
+        gateReleaseLabel.setBounds(829, 11, 58, 13);
+        gateReleaseSlider.setBounds(832, 26, 52, 48);
+        // Four headerless radio rows before the Gate knobs.
         // The shared 10 px ring and 9 px label stay intact; only row pitch is compacted.
         for (std::size_t i = 0; i < gateModeButtons.size(); ++i)
-            gateModeButtons[i].setBounds(814, 12 + static_cast<int>(i) * 16, 76, 16);
+            gateModeButtons[i].setBounds(586, 12 + static_cast<int>(i) * 16, 68, 16);
         bipolarButton.setBounds(12, 88, 118, 24);
         // Anchor every polarity caption to the centred UNIPOLAR + layout.
         // The LED and text origin must not move as the mode changes.
@@ -2328,11 +2357,11 @@ public:
         attackLabel.setBounds(12, 118, 58, 13);
         releaseLabel.setBounds(70, 118, 62, 13);
         peakLabel.setBounds(135, 93, 58, 13);
-        moveLabel.setBounds(135, 161, 58, 13);
+        moveLabel.setBounds(135, 167, 58, 13);
         attackSlider.setBounds(15, 131, 52, 49);
         releaseSlider.setBounds(75, 131, 52, 49);
         peakSlider.setBounds(137, 107, 56, 40);
-        moveSlider.setBounds(137, 175, 56, 40);
+        moveSlider.setBounds(137, 181, 56, 40);
         nudgeLeft.setBounds(18, 204, 20, 20);
         nudgeRight.setBounds(44, 204, 20, 20);
         gateNudgeLeft.setBounds(78, 204, 20, 20);
@@ -2446,10 +2475,10 @@ private:
             return false;
         };
         juce::String controlTitle;
-        const std::array<juce::Slider*, 9> sequencerSliders
+        const std::array<juce::Slider*, 11> sequencerSliders
         {{ &rateSlider, &startSlider, &endSlider,
            &attackSlider, &releaseSlider, &peakSlider,
-           &moveSlider, &shortGateSlider, &longGateSlider }};
+           &moveSlider, &shortGateSlider, &longGateSlider, &gateAttackSlider, &gateReleaseSlider }};
         for (auto* slider : sequencerSliders)
             if (isWithin(event.eventComponent, *slider))
             {
@@ -2533,9 +2562,10 @@ private:
             &nudgeLeft, &nudgeRight, &targets }})
             setState(*control, shouldEnable, shouldEnable,
                      control == &nudgeLeft || control == &nudgeRight);
-        for (auto* control : std::array<juce::Component*, 6> {{
+        for (auto* control : std::array<juce::Component*, 10> {{
             &gateNudgeLeft, &gateNudgeRight, &shortGateLabel, &longGateLabel,
-            &shortGateSlider, &longGateSlider }})
+            &shortGateSlider, &longGateSlider, &gateAttackLabel, &gateReleaseLabel,
+            &gateAttackSlider, &gateReleaseSlider }})
             setState(*control, true, gateOn,
                      control == &gateNudgeLeft || control == &gateNudgeRight);
         // The shared grid paints its modulation and Gate rows independently.
@@ -2627,6 +2657,8 @@ private:
         update(endSlider, prismfx::sequencer::bankId("sequencerEnd", bankIndex));
         update(shortGateSlider, "sequencerGateShortLength");
         update(longGateSlider, "sequencerGateLongLength");
+        update(gateAttackSlider, "sequencerGateAttack");
+        update(gateReleaseSlider, "sequencerGateRelease");
     }
 
     void refreshUserSequences()
@@ -2684,6 +2716,8 @@ private:
                         safeThis->shortGateSlider.getValue());
                     xml->setAttribute("gateLong",
                         safeThis->longGateSlider.getValue());
+                    xml->setAttribute("gateAttack", safeThis->gateAttackSlider.getValue());
+                    xml->setAttribute("gateRelease", safeThis->gateReleaseSlider.getValue());
                     for (int step = 0; step < prismfx::sequencer::stepCount;
                          ++step)
                     {
@@ -2740,6 +2774,7 @@ private:
     DetentedSlider moveSlider;
     DetentedSlider shortGateSlider;
     DetentedSlider longGateSlider;
+    DetentedSlider gateAttackSlider, gateReleaseSlider;
     std::array<juce::Label, 2> headingHelpAreas;
     ParameterDragLabel startLabel;
     ParameterDragLabel endLabel;
@@ -2749,6 +2784,7 @@ private:
     ParameterDragLabel moveLabel;
     ParameterDragLabel shortGateLabel;
     ParameterDragLabel longGateLabel;
+    ParameterDragLabel gateAttackLabel, gateReleaseLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
         hostSyncAttachment, rangeLinkAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>, 3> bankPowerAttachments;
@@ -2757,7 +2793,7 @@ private:
     std::unique_ptr<dca::SortedChoiceAttachment> directionAttachment;
     std::unique_ptr<SliderAttachment> rateAttachment, startAttachment,
         endAttachment, attackAttachment, releaseAttachment, peakAttachment,
-        moveAttachment, shortGateAttachment, longGateAttachment;
+        moveAttachment, shortGateAttachment, longGateAttachment, gateAttackAttachment, gateReleaseAttachment;
     juce::Array<juce::File> userSequenceFiles;
     std::unique_ptr<juce::FileChooser> sequenceFileChooser;
     bool sequenceChooserActive = false;
@@ -2906,7 +2942,7 @@ void ParameterDragLabel::mouseDrag(
 
 PrismAudioProcessorEditor::LookAndFeel::LookAndFeel(
     bool compactPopupFont, bool zoomPopup)
-    : popupBorderColour(juce::Colour(0xff1479b8)),
+    : popupBorderColour(juce::Colour(prismTheme::roles[prismTheme::effectAccent].factory)),
       useCompactPopupFont(compactPopupFont), useZoomPopup(zoomPopup)
 {
     setColour(juce::Slider::textBoxTextColourId, knobValueColour);
@@ -3839,6 +3875,7 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     { information.setText(help, juce::dontSendNotification); });
     content.addAndMakeVisible(*eqGraph);
     content.addAndMakeVisible(eqGraph->killHeaderComponent());
+    content.addAndMakeVisible(eqGraph->amountPanelComponent());
     mixDial = addDial(
         "mix", "MIX",
         "Blend dry and processed audio.");
@@ -4285,6 +4322,7 @@ void PrismAudioProcessorEditor::mouseDown(const juce::MouseEvent& event)
     if (eqGraph != nullptr && event.eventComponent != nullptr
         && event.eventComponent != eqGraph.get()
         && !eqGraph->isParentOf(event.eventComponent)
+        && !eqGraph->isGraphToolbarComponent(event.eventComponent)
         && event.eventComponent != midiLearnOverlay.get()
         && event.eventComponent != &midiLearnButton)
         eqGraph->dismissPointControls();
@@ -4331,7 +4369,8 @@ void PrismAudioProcessorEditor::mouseEnter(const juce::MouseEvent& event)
             return;
         }
     if (eqGraph != nullptr && (isWithin(event.eventComponent, *eqGraph)
-        || isWithin(event.eventComponent, eqGraph->killHeaderComponent())))
+        || isWithin(event.eventComponent, eqGraph->killHeaderComponent())
+        || isWithin(event.eventComponent, eqGraph->amountPanelComponent())))
     {
         information.setText(eqGraph->helpForComponent(event.eventComponent), juce::dontSendNotification);
         return;
@@ -4569,10 +4608,11 @@ void PrismAudioProcessorEditor::updatePresetBrowserVisibility()
 
     if (eqGraph != nullptr)
     {
-        if (presetBrowserOpen) eqGraph->dismissPointControls();
+        if (presetBrowserOpen) { processor.setSoloPoint(-1); eqGraph->dismissPointControls(); }
         eqGraph->setVisible(!presetBrowserOpen);
         // The performance header is a sibling of the graph, not part of the browser.
         eqGraph->killHeaderComponent().setVisible(true);
+        eqGraph->amountPanelComponent().setVisible(!presetBrowserOpen);
     }
     autoGainButton.setVisible(!presetBrowserOpen);
     autoGainReadout.setVisible(!presetBrowserOpen && autoGainButton.getToggleState());
@@ -5693,7 +5733,7 @@ void PrismAudioProcessorEditor::paint(juce::Graphics& g)
 
     const auto typeColour = colourBarColour();
     paintPanelSurround(g, { 8.0f, 52.0f,
-                           static_cast<float>(designWidth - 16), 266.0f }, 0.0f);
+                           static_cast<float>(designWidth - 16), 316.0f }, 0.0f);
 
     const auto drawControlPanel = [this, &g](float x, float y,
                                        float width, float height)
@@ -5706,14 +5746,14 @@ void PrismAudioProcessorEditor::paint(juce::Graphics& g)
 
     if (presetBrowserOpen)
     {
-        drawControlPanel(18.0f, 62.0f, 890.0f, 246.0f);
+        drawControlPanel(18.0f, 62.0f, 890.0f, 296.0f);
         g.setColour(prismTheme::ink(*this, knobTrackColour));
-        g.drawLine(288.0f, 70.0f, 288.0f, 300.0f, 1.0f);
+        g.drawLine(288.0f, 70.0f, 288.0f, 350.0f, 1.0f);
     }
     else
     {
-        drawControlPanel(18.0f, 62.0f, 818.0f, 220.0f);
-        drawControlPanel(842.0f, 62.0f, 66.0f, 220.0f);
+        drawControlPanel(18.0f, 62.0f, 818.0f, 270.0f);
+        drawControlPanel(842.0f, 62.0f, 66.0f, 270.0f);
     }
 
     const juce::Rectangle<float> typeStrip(
@@ -5775,14 +5815,15 @@ void PrismAudioProcessorEditor::resized()
 
     if (eqGraph != nullptr)
     {
-        eqGraph->setBounds(18, 62, 818, 220);
+        eqGraph->setBounds(18, 62, 818, 270);
         eqGraph->layoutKillHeader();
+        eqGraph->layoutAmountPanel();
     }
     // Keep the Template MIX/OUT geometry, reserving the extra height below.
     placeDial(mixDial, 845, 67);
     placeDial(outputDial, 845, 154);
-    autoGainButton.setBounds(850, 228, 50, 18);
-    autoGainReadout.setBounds(846, 248, 58, 14);
+    autoGainButton.setBounds(850, 231, 50, 18);
+    autoGainReadout.setBounds(846, 249, 58, 12);
 
     // Match the actual fitted drawable, not the full available logo space.
     const juce::Rectangle<float> logoArea(22.0f, 5.0f, static_cast<float>(logoMaxWidth), 43.0f);
@@ -5815,17 +5856,17 @@ void PrismAudioProcessorEditor::resized()
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
     presetListLabel.setBounds(298, 66, 544, 14);
-    presetFolderTree.setBounds(26, 82, 256, 218);
-    presetList.setBounds(296, 82, 548, 218);
+    presetFolderTree.setBounds(26, 82, 256, 268);
+    presetList.setBounds(296, 82, 548, 268);
     presetSaveButton.setBounds(870, 85, 26, 26);
     presetSaveAsButton.setBounds(870, 130, 26, 26);
     presetOpenFolderButton.setBounds(870, 175, 26, 26);
 
-    information.setBounds(25, 286, 676, 28);
-    midiLearnButton.setBounds(790, 286, 26, 26);
-    randomButton.setBounds(826, 286, 26, 26);
+    information.setBounds(25, 336, 676, 28);
+    midiLearnButton.setBounds(790, 336, 26, 26);
+    randomButton.setBounds(826, 336, 26, 26);
     sequencerButton.setBounds(presetBrowserOpen ? 855 : 862,
-                              presetBrowserOpen ? 270 : 286,
+                              presetBrowserOpen ? 320 : 336,
                               46, 26);
     sequencerPowerButton.setBounds(2, 3, 16, 20);
     for (auto& panel : sequencerPanels)

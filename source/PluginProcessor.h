@@ -109,8 +109,11 @@ public:
     float getTimingWeight(int index) const noexcept { return timingWeights[static_cast<size_t>(index)].load(std::memory_order_relaxed); }
     float getDynamicOffset(int index) const noexcept { return dynamicOffsets[static_cast<size_t>(index)].load(std::memory_order_relaxed); }
     float getAutoGainDb() const noexcept { return autoGainDb.load(std::memory_order_relaxed); }
-    int getSoloPoint() const noexcept { return soloPoint.load(std::memory_order_relaxed); }
-    void setSoloPoint(int index) noexcept { soloPoint.store(index >= 0 && index < prismEq::pointCount ? index : -1, std::memory_order_relaxed); }
+    unsigned int getSoloMask() const noexcept { return soloMask.load(std::memory_order_relaxed); }
+    bool isSoloPoint(int index) const noexcept { return index >= 0 && index < prismEq::pointCount && (getSoloMask() & (1u << index)) != 0; }
+    void setSoloPoint(int index) noexcept { soloMask.store(index >= 0 && index < prismEq::pointCount ? 1u << index : 0u, std::memory_order_relaxed); }
+    void toggleSoloPoint(int index) noexcept { if (index >= 0 && index < prismEq::pointCount) soloMask.fetch_xor(1u << index,std::memory_order_relaxed); }
+    void clearSoloPoint(int index) noexcept { if (index >= 0 && index < prismEq::pointCount) soloMask.fetch_and(~(1u << index),std::memory_order_relaxed); }
     enum GraphDisplay : unsigned int { keyboard = 1u, spectrumIn = 2u, spectrumOut = 4u,
         individualCurves = 8u, combinedCurve = 16u, frequencyGrid = 32u, gainGrid = 64u,
         pointLabels = 128u, soloRegion = 256u };
@@ -169,7 +172,7 @@ private:
     void writeMidiMappingsToState(juce::ValueTree&) const;
     void restoreMidiMappingsFromState(juce::ValueTree&);
     void notifyMidiMappingChanged();
-    static constexpr int stateSchemaVersion = 17;
+    static constexpr int stateSchemaVersion = 21;
     using LinearSmoother = juce::SmoothedValue<
         float, juce::ValueSmoothingTypes::Linear>;
 
@@ -185,6 +188,7 @@ private:
         std::atomic<float>* mix = nullptr;
         std::atomic<float>* output = nullptr;
         std::atomic<float>* autoGain = nullptr;
+        std::atomic<float>* eqAmount = nullptr;
         std::atomic<float>* bypass = nullptr;
         std::atomic<float>* sequencerEnabled = nullptr;
         std::atomic<float>* sequencerHostSync = nullptr;
@@ -200,6 +204,8 @@ private:
         std::atomic<float>* sequencerMove = nullptr;
         std::atomic<float>* sequencerGateShortLength = nullptr;
         std::atomic<float>* sequencerGateLongLength = nullptr;
+        std::atomic<float>* sequencerGateAttack = nullptr;
+        std::atomic<float>* sequencerGateRelease = nullptr;
         std::atomic<float>* sequencerGateMode = nullptr;
         std::array<std::atomic<float>*, prismfx::sequencer::stepCount>
             sequencerSteps {};
@@ -236,7 +242,7 @@ private:
     // Four six-bit fields (three banks and Gate); zero denotes no active step.
     std::atomic<std::uint32_t> sequencerDisplaySteps { 0 };
     std::array<prismfx::sequencer::ModulationFrame, prismfx::sequencer::bankCount> previousFrames {};
-    float sequencerGateGain = 1.0f;
+    prismfx::sequencer::GateRouteEnvelopes sequencerGateEnvelopes;
     std::array<juce::RangedAudioParameter*, prismfx::sequencer::targets.size()>
         sequencerTargetParameters {};
     mutable std::array<std::atomic<float>, prismfx::sequencer::targets.size()>
@@ -249,7 +255,7 @@ private:
     std::array<prismEq::DynamicBand, prismEq::pointCount> eqBands {};
     std::array<std::atomic<float>, prismEq::pointCount> dynamicOffsets {}, timingWeights {};
     LinearSmoother mixValue, outputGainValue, bypassValue;
-    std::atomic<int> soloPoint {-1};
+    std::atomic<unsigned int> soloMask {0};
     std::atomic<bool> noteSnap {false};
     std::atomic<unsigned int> graphDisplayMask {defaultGraphDisplay};
     std::atomic<bool> killToggleMode {true};
@@ -259,7 +265,7 @@ private:
     prismEq::killBands::Mute rangeMute;
     void installInitPreset();
     void installKillPresets();
-    prismEq::BandSolo bandSolo;
+    prismEq::MultiBandSolo bandSolo;
     prismEq::AutoGain autoGain;
     std::atomic<float> autoGainDb {0.0f};
     void resetEq() noexcept { for (auto& band : eqBands) band.reset(); for (auto& bank : rangeKills) bank.reset(); rangeMute.reset(); for (auto& value : dynamicOffsets) value.store(0.0f, std::memory_order_relaxed); for (auto& value : timingWeights) value.store(1.0f, std::memory_order_relaxed); bandSolo.reset(); autoGain.reset(); autoGainDb.store(0.0f, std::memory_order_relaxed); }

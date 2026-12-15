@@ -69,7 +69,7 @@ struct TargetInfo
     const char* displayName;
 };
 
-inline constexpr std::array<TargetInfo, 94> targets
+inline constexpr std::array<TargetInfo, 145> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -164,7 +164,58 @@ inline constexpr std::array<TargetInfo, 94> targets
     { "sequencerStart_b3", "S3 Start" },
     { "sequencerEnd_b3", "S3 End" },
     { "kill7Enabled", "Kill 7" },
-    { "killInvertEnabled", "Kill Invert" }
+    { "killInvertEnabled", "Kill Invert" },
+    { "eq1KillLow", "P01 Low" },
+    { "eq1KillHigh", "P01 High" },
+    { "eq2KillLow", "P02 Low" },
+    { "eq2KillHigh", "P02 High" },
+    { "eq3KillLow", "P03 Low" },
+    { "eq3KillHigh", "P03 High" },
+    { "eq4KillLow", "P04 Low" },
+    { "eq4KillHigh", "P04 High" },
+    { "eq5KillLow", "P05 Low" },
+    { "eq5KillHigh", "P05 High" },
+    { "eq6KillLow", "P06 Low" },
+    { "eq6KillHigh", "P06 High" },
+    { "eq7KillLow", "P07 Low" },
+    { "eq7KillHigh", "P07 High" },
+    { "eq8KillLow", "P08 Low" },
+    { "eq8KillHigh", "P08 High" },
+    { "eq9KillLow", "P09 Low" },
+    { "eq9KillHigh", "P09 High" },
+    { "eq10KillLow", "P10 Low" },
+    { "eq10KillHigh", "P10 High" },
+    { "eq11KillLow", "P11 Low" },
+    { "eq11KillHigh", "P11 High" },
+    { "eq12KillLow", "P12 Low" },
+    { "eq12KillHigh", "P12 High" },
+    { "eq13KillLow", "P13 Low" },
+    { "eq13KillHigh", "P13 High" },
+    { "eq14KillLow", "P14 Low" },
+    { "eq14KillHigh", "P14 High" },
+    { "eq15KillLow", "P15 Low" },
+    { "eq15KillHigh", "P15 High" },
+    { "eq16KillLow", "P16 Low" },
+    { "eq16KillHigh", "P16 High" },
+    { "eqAmount", "EQ Amount" },
+    { "eq1Slope", "P1 Slope" },
+    { "eq2Slope", "P2 Slope" },
+    { "eq3Slope", "P3 Slope" },
+    { "eq4Slope", "P4 Slope" },
+    { "eq5Slope", "P5 Slope" },
+    { "eq6Slope", "P6 Slope" },
+    { "eq7Slope", "P7 Slope" },
+    { "eq8Slope", "P8 Slope" },
+    { "eq9Slope", "P9 Slope" },
+    { "eq10Slope", "P10 Slope" },
+    { "eq11Slope", "P11 Slope" },
+    { "eq12Slope", "P12 Slope" },
+    { "eq13Slope", "P13 Slope" },
+    { "eq14Slope", "P14 Slope" },
+    { "eq15Slope", "P15 Slope" },
+    { "eq16Slope", "P16 Slope" },
+    { "sequencerGateAttack", "Gate Att" },
+    { "sequencerGateRelease", "Gate Rel" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -177,6 +228,8 @@ inline constexpr int sequencerStartTargetChoice = 7;
 inline constexpr int sequencerEndTargetChoice = 8;
 inline constexpr int sequencerGateShortTargetChoice = 9;
 inline constexpr int sequencerGateLongTargetChoice = 10;
+inline constexpr int sequencerGateAttackTargetChoice = 144;
+inline constexpr int sequencerGateReleaseTargetChoice = 145;
 inline constexpr int firstPointTargetChoice = 11;
 inline constexpr int pointTargetChoice(int point, int field) noexcept { return firstPointTargetChoice + point * 3 + field; }
 
@@ -184,6 +237,11 @@ inline constexpr int firstKillTargetChoice = 59;
 inline constexpr int killTargetChoice(int slot) noexcept { return slot == 6 ? 93 : firstKillTargetChoice + slot; }
 
 inline constexpr int killInvertTargetChoice = 94;
+inline constexpr int firstKillBoundaryTargetChoice = 95;
+inline constexpr int killBoundaryTargetChoice(int point,int field) noexcept { return firstKillBoundaryTargetChoice+point*2+field; }
+inline constexpr int eqAmountTargetChoice=127;
+inline constexpr int firstSlopeTargetChoice=128;
+inline constexpr int slopeTargetChoice(int point) noexcept { return firstSlopeTargetChoice+point; }
 inline constexpr int firstTiltTargetChoice = 65;
 inline constexpr int tiltTargetChoice(int point) noexcept { return firstTiltTargetChoice + point; }
 
@@ -224,6 +282,61 @@ inline GateStepMode gateStepModeFromChoice(float choice) noexcept
         static_cast<int>(GateStepMode::rest),
         static_cast<int>(std::lround(choice))));
 }
+
+// Two cascaded one-poles give an S-shaped step response, with a soft start
+// and tail. Keep both states across interrupted pulses and routing changes.
+inline double gateSmoothingCoefficient(float milliseconds, double sampleRate) noexcept
+{
+    const double seconds = 0.001 * std::clamp(static_cast<double>(milliseconds), 1.0, 100.0);
+    return -std::expm1(-1.0 / (seconds * std::max(1.0, sampleRate)));
+}
+
+class GateEnvelope
+{
+public:
+    void reset() noexcept { stage = gain = 1.0; }
+    bool open() const noexcept { return stage == 1.0 && gain == 1.0; }
+
+    float advance(float target, double attack, double release) noexcept
+    {
+        const double end = static_cast<double>(target);
+        if (stage == end && gain == end)
+            return target;
+        stage += (end - stage) * (end > stage ? attack : release);
+        // Choose the second stage's time by its own direction: when the
+        // target reverses, it can finish its current motion before turning.
+        gain += (stage - gain) * (stage > gain ? attack : release);
+        // Snap only below -140 dB of remaining gain error, avoiding tails
+        // that never reach exact unity/silence and allowing idle paths to sleep.
+        if (std::abs(end - stage) < 1.0e-7 && std::abs(end - gain) < 1.0e-7)
+            stage = gain = end;
+        return static_cast<float>(gain);
+    }
+private:
+    double stage = 1.0, gain = 1.0;
+};
+
+// Independent envelopes at the three existing insertion points. A mode change
+// releases the outgoing route to unity instead of abruptly disconnecting it.
+class GateRouteEnvelopes
+{
+public:
+    void reset() noexcept { for (auto& envelope : routes) envelope.reset(); }
+    bool open() const noexcept { return routes[0].open() && routes[1].open() && routes[2].open(); }
+    std::array<float, 3> advance(int mode, float target, double attack, double release) noexcept
+    {
+        std::array<float, 3> gains { 1.0f, 1.0f, 1.0f };
+        for (size_t route = 0; route < routes.size(); ++route)
+        {
+            const bool selected = mode == static_cast<int>(route);
+            if (selected || !routes[route].open())
+                gains[route] = routes[route].advance(selected ? target : 1.0f, attack, release);
+        }
+        return gains;
+    }
+private:
+    std::array<GateEnvelope, 3> routes {};
+};
 
 inline float gateStepTarget(GateStepMode mode, float position,
                             float shortLength, float longLength) noexcept

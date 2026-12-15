@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <utility>
 
 namespace prismEq
 {
@@ -38,6 +39,8 @@ constexpr double pi = 3.14159265358979323846;
 inline double frequencyLimit(double rate) noexcept { return std::min<double>(maxHz, rate * 0.49); }
 inline float frequencyAt(float x) noexcept { return minHz * std::pow(maxHz / minHz, std::clamp(x, 0.0f, 1.0f)); }
 inline float frequencyPosition(float hz) noexcept { return std::log(std::clamp(hz, minHz, maxHz) / minHz) / std::log(maxHz / minHz); }
+inline float scaleGain(float gain,float percent) noexcept
+{ return percent==100.0f ? gain : gain * (std::clamp(percent,-100.0f,100.0f)*0.01f); }
 // Stable internal choice IDs. Menu order is independent of these IDs.
 enum class ChannelMode { stereo, left, right, mid, side };
 constexpr std::array<const char*,5> channelNames {{ "Stereo", "Left", "Right", "Mid", "Side" }};
@@ -47,11 +50,13 @@ inline ChannelMode effectiveChannel(ChannelMode mode, bool mono) noexcept
 { return mono && mode != ChannelMode::side ? ChannelMode::stereo : mode; }
 enum class FilterType { bell, lowShelf, highShelf, lowCut, highCut, notch, bandPass, tilt, kill };
 constexpr std::array<const char*, 9> filterNames {{ "Bell", "Low Shelf", "High Shelf", "Low Cut", "High Cut", "Notch", "Band Pass", "Tilt", "Kill" }};
-constexpr std::array<int, 5> slopeDb {{ 6, 12, 24, 36, 48 }};
+constexpr float minSlope=6.0f, maxSlope=96.0f, defaultSlope=12.0f;
+constexpr int maxSections=32;
 inline FilterType filterType(int index) noexcept { return static_cast<FilterType>(std::clamp(index, 0, 8)); }
 inline bool usesGain(FilterType type) noexcept { return type == FilterType::bell || type == FilterType::lowShelf || type == FilterType::highShelf || type == FilterType::tilt; }
-inline bool usesSlope(FilterType type) noexcept { return type == FilterType::lowCut || type == FilterType::highCut; }
-inline bool usesQ(FilterType type, int slope) noexcept { return type != FilterType::kill && (!usesSlope(type) || slope != 0); }
+inline bool usesSlope(FilterType type) noexcept { return type != FilterType::kill; }
+inline bool isCut(FilterType type) noexcept { return type==FilterType::lowCut || type==FilterType::highCut; }
+inline bool usesQ(FilterType type, float slope) noexcept { return type != FilterType::kill && (!isCut(type) || slope > minSlope); }
 struct Coefficients
 {
     double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
@@ -121,23 +126,27 @@ struct StereoResponse
 };
 struct FilterDesign
 {
-    std::array<Coefficients, 4> sections {};
-    int count = 1;
-    Complex transfer(Complex z) const noexcept
+    std::array<Coefficients,maxSections> sections{};
+    int count=1;
+    bool classic=false;
+    static Complex pathTransfer(const std::array<Coefficients,maxSections>& path,int length,Complex z) noexcept
     {
-        const auto z2=z*z;
-        Complex h{1,0};
-        for (int i=0;i<count;++i)
+        const auto z2=z*z; Complex h{1,0};
+        for(int i=0;i<length;++i)
         {
-            const auto& c=sections[i];
-            h *= (c.b0+c.b1*z+c.b2*z2)/(1.0+c.a1*z+c.a2*z2);
+            const auto& c=path[i];
+            h*=(c.b0+c.b1*z+c.b2*z2)/(1.0+c.a1*z+c.a2*z2);
         }
         return h;
     }
-    double responseDb(double rate, double hz) const noexcept
+    Complex transfer(Complex z) const noexcept
     {
-        double db = 0.0;
-        for (int i = 0; i < count; ++i) db += sections[i].responseDb(rate, hz);
+        return pathTransfer(sections,count,z);
+    }
+    double responseDb(double rate,double hz) const noexcept
+    {
+        double db=0.0;
+        for(int i=0;i<count;++i) db+=sections[i].responseDb(rate,hz);
         return db;
     }
 };
@@ -189,14 +198,14 @@ inline Coefficients movingShelf(double rate, double hz, float gain, double q, Fi
 }
 inline Coefficients scaleNumerator(Coefficients c,double scale) noexcept
 { c.b0*=scale; c.b1*=scale; c.b2*=scale; return c; }
-inline FilterDesign design(double rate, float hz, float gain, float q, bool kill,
+inline FilterDesign originalDesign(double rate, float hz, float gain, float q, bool kill,
                            FilterType type = FilterType::bell, int slope = 1, float tilt = 100.0f) noexcept
 {
-    FilterDesign d;
+    FilterDesign d; d.classic=true;
     q = std::clamp(q, minQ, maxQ);
     if (kill || type == FilterType::notch) d.sections[0] = Coefficients::notch(rate,hz,q);
     else if (type == FilterType::bell) d.sections[0] = Coefficients::bell(rate,hz,gain,q);
-    else if (usesSlope(type))
+    else if (isCut(type))
     {
         slope = std::clamp(slope,0,4);
         if (slope == 0) d.sections[0] = designSection(rate,hz,gain,q,type,true);
@@ -245,6 +254,275 @@ inline FilterDesign design(double rate, float hz, float gain, float q, bool kill
         }
     }
     else d.sections[0] = designSection(rate,hz,gain,q,type);
+    return d;
+}
+// Single minimum-phase cascades with continuous pole/zero progression.
+// The control is nominal order/edge sharpness, not a literal fractional
+// asymptotic rate for finite-gain or fractional-order shapes.
+inline Coefficients analogSection(double k, double n0, double n1, double n2,
+                                  double d0, double d1, double d2) noexcept
+{
+    const double k2=k*k;
+    const double a0=d0*k2+d1*k+d2;
+    return {(n0*k2+n1*k+n2)/a0,2*(n0*k2-n2)/a0,(n0*k2-n1*k+n2)/a0,
+            2*(d0*k2-d2)/a0,(d0*k2-d1*k+d2)/a0};
+}
+// First-order bilinear transform, without a redundant pole/zero at Nyquist.
+inline Coefficients analogFirst(double k,double n0,double n1,double d0,double d1) noexcept
+{
+    const double a0=d0*k+d1;
+    return {(n0*k+n1)/a0,(n0*k-n1)/a0,0,(d0*k-d1)/a0,0};
+}
+inline double butterQ(int order,int pair) noexcept
+{ return 1.0/(2.0*std::sin(pi*(2.0*pair+(order%2?2.0:1.0))/(2.0*order))); }
+// Interpolate a matched pair in the power domain, then recover a real,
+// minimum-phase polynomial. There is no parallel phase cancellation at a
+// stationary fractional setting. Bilinear-domain polynomials are expressed
+// at the selected frequency to avoid ill-conditioned low-frequency roots.
+struct PowerPolynomial { double lo,mid,hi; };
+inline PowerPolynomial polynomialPower(double a,double b,double c,double k) noexcept
+{
+    const double l=a+b+c, m=2*k*(a-c), h=k*k*(a-b+c);
+    return {l*l,m*m-2*l*h,h*h};
+}
+inline std::array<double,3> factorPower(PowerPolynomial p) noexcept
+{
+    const double l=std::sqrt(std::max(0.0,p.lo)),h=std::sqrt(std::max(0.0,p.hi));
+    return {l,std::sqrt(std::max(0.0,p.mid+2*l*h)),h};
+}
+inline Coefficients powerMorph(const Coefficients& a,const Coefficients& b,double k,double t) noexcept
+{
+    if(t<=0) return a;
+    if(t>=1) return b;
+    const auto ad=polynomialPower(1,a.a1,a.a2,k),bd=polynomialPower(1,b.a1,b.a2,k);
+    const auto an=polynomialPower(a.b0,a.b1,a.b2,k),bn=polynomialPower(b.b0,b.b1,b.b2,k);
+    // Scale each endpoint at the pivot; each stage's intermediate power is
+    // a positive weighted average of its two endpoint powers, never a sum
+    // of complex transfers. Equal endpoint gains remain equal.
+    const double u=(1-t)/std::max(1e-80,ad.lo+ad.mid+ad.hi),v=t/std::max(1e-80,bd.lo+bd.mid+bd.hi);
+    const auto mix=[&](PowerPolynomial x,PowerPolynomial y){return PowerPolynomial{u*x.lo+v*y.lo,u*x.mid+v*y.mid,u*x.hi+v*y.hi};};
+    const auto n=factorPower(mix(an,bn)),d=factorPower(mix(ad,bd));
+    return analogSection(k,n[0],n[1],n[2],d[0],d[1],d[2]);
+}
+inline double slopeK(double rate,double hz,bool extended=false) noexcept
+{ return std::tan(pi*std::clamp(hz,std::min<double>(minHz,frequencyLimit(rate)),extended?rate*.49:frequencyLimit(rate))/rate); }
+// Continuous even-order Butterworth pole family. New low-Q pairs enter at
+// zero gain; all existing pair dampings and gain shares change continuously.
+// The resonant pair is always the same (highest Q), not an alternating pair.
+inline double pairQ(int pairs,int i) noexcept {return butterQ(2*pairs,i);}
+inline double movingPairQ(int pairs,int i,double t) noexcept
+{
+    if(i==pairs) return pairQ(pairs+1,i);
+    const double a=pairQ(pairs,i),b=pairQ(pairs+1,i);
+    return a*std::pow(b/a,t);
+}
+inline FilterDesign progressiveShelf(double rate,double hz,float gain,double q,FilterType type,double order,bool extended=false) noexcept
+{
+    const double k=slopeK(rate,hz,extended);
+    const bool high=type==FilterType::highShelf;
+    if(order<=2)
+    {
+        auto d=FilterDesign{};
+        const double rz=std::pow(10.0,(high?-gain:gain)/40.0),rp=1/rz;
+        const auto first=scaleNumerator(analogFirst(k,rz,1,rp,1),high?std::pow(10.0,gain/20.0):1.0);
+        const auto second=designSection(rate,static_cast<float>(hz),gain,q,type,false,extended);
+        d.sections[0]=powerMorph(first,second,k,order-1);return d;
+    }
+    const double pairs=order*.5;const int n=static_cast<int>(pairs);const double t=pairs-n;
+    FilterDesign d;d.count=0;
+    for(int i=n+(t>0?1:0)-1;i>=0;--i)
+    {
+        const double share=(i==n?t:1.0)/pairs;
+        const double rz=std::pow(10.0,(high?-gain:gain)*share/80.0),rp=1/rz;
+        const double scale=high?std::pow(10.0,gain*share/20.0):1.0;
+        double sectionQ=movingPairQ(n,i,t);
+        // Preserve the original Q at order two. At higher orders keep a
+        // single resonant pair, with increasing damping protection at high Q.
+        if(i==0) sectionQ*=std::pow(q/0.7071067811865476,1.0/std::sqrt(pairs));
+        d.sections[d.count++]=scaleNumerator(analogSection(k,rz*rz,rz/sectionQ,1,rp*rp,rp/sectionQ,1),scale);
+    }
+    return d;
+}
+inline FilterDesign progressiveMovingShelf(double rate,double hz,float gain,double q,FilterType type,double order) noexcept
+{
+    const double lower=std::min<double>(minHz,rate*.49),upper=rate*.49;
+    auto d=progressiveShelf(rate,std::clamp(hz,lower,upper),std::abs(gain),q,type,order,true);
+    if(hz<lower || hz>upper)
+    {
+        const bool low=hz<lower;
+        const double blend=low?std::clamp(hz/lower,0.0,1.0):std::clamp((rate*.5-hz)/(rate*.5-upper),0.0,1.0);
+        const double endpoint=(low==(type==FilterType::highShelf))?std::pow(10.0,std::abs(gain)/20.0):1.0;
+        const double pairs=std::max(1.0,order*.5),fraction=pairs-std::floor(pairs);
+        for(int i=0;i<d.count;++i)
+        {
+            auto& c=d.sections[i];
+            const double share=(i==0&&fraction>0?fraction:1.0)/pairs;
+            const double constant=std::pow(endpoint,share);
+            c.b0=constant+(c.b0-constant)*blend;c.b1=constant*c.a1+(c.b1-constant*c.a1)*blend;c.b2=constant*c.a2+(c.b2-constant*c.a2)*blend;
+        }
+    }
+    if(gain<0)for(int i=0;i<d.count;++i){auto& c=d.sections[i];c={1/c.b0,c.a1/c.b0,c.a2/c.b0,c.b1/c.b0,c.b2/c.b0};}
+    return d;
+}
+inline FilterDesign progressiveTilt(double rate,float hz,float gain,float q,float tilt,double order) noexcept
+{
+    FilterDesign d;d.count=0;const float half=gain*.5f;
+    const auto append=[&](const FilterDesign& part,double scale=1.0){for(int i=0;i<part.count;++i)d.sections[d.count++]=i==0?scaleNumerator(part.sections[i],scale):part.sections[i];};
+    if(tilt==100){append(progressiveShelf(rate,hz,-half,q,FilterType::lowShelf,order));append(progressiveShelf(rate,hz,half,q,FilterType::highShelf,order));}
+    else
+    {
+        const double pivot=std::clamp<double>(hz,std::min<double>(minHz,frequencyLimit(rate)),frequencyLimit(rate)),nyquist=rate*.5;
+        const double t=(100.0-std::clamp(tilt,-100.0f,100.0f))*.005;
+        const auto lower=[pivot](double x){return minHz*std::expm1(x*std::log1p(pivot/minHz));};
+        const auto upper=[pivot,nyquist](double x){return pivot+pivot*std::expm1(x*std::log(nyquist/pivot));};
+        const double linear=std::pow(10.0,half/20.0);
+        append(progressiveMovingShelf(rate,upper(t),-half,q,FilterType::lowShelf,order));
+        append(progressiveMovingShelf(rate,lower(1-t),half,q,FilterType::highShelf,order));
+        append(progressiveMovingShelf(rate,lower(t),-half,q,FilterType::highShelf,order),linear);
+        append(progressiveMovingShelf(rate,upper(1-t),half,q,FilterType::lowShelf,order),1/linear);
+    }
+    return d;
+}
+// For cuts above order two, progressively introduce a pole pair while its
+// cancelling zeros move out of the stopband. Full pairs converge to the
+// even-order Butterworth family. Tune the resonance pair so the response
+// exactly at FREQ remains Q for the entire 12–96 range.
+inline FilterDesign progressiveCut(double rate,float hz,float q,FilterType type,double order) noexcept
+{
+    const double k=slopeK(rate,hz);
+    FilterDesign d;d.count=0;
+    if(order<=2)
+    {
+        d.count=1;d.sections[0]=powerMorph(designSection(rate,hz,0,q,type,true),designSection(rate,hz,0,q,type),k,order-1);return d;
+    }
+    const bool lp=type==FilterType::highCut;
+    const double pairs=order*.5;const int n=static_cast<int>(pairs);const double t=pairs-n;
+    double centreProduct=1;
+    if(t>0)
+    {
+        const double pair=movingPairQ(n,n,t),r=1-t;
+        const double b0=1,b1=r/pair,b2=r*r;
+        d.sections[d.count++]=lp?analogSection(k,b0,b1,b2,1,1/pair,1):analogSection(k,b2,b1,b0,1,1/pair,1);
+        centreProduct*=std::hypot(1-r*r,r/pair)*pair;
+    }
+    for(int i=n-1;i>=0;--i)
+    {
+        const double pair=i==0?q/centreProduct:movingPairQ(n,i,t);
+        d.sections[d.count++]=designSection(rate,hz,0,pair,type);
+        centreProduct*=pair;
+    }
+    return d;
+}
+// Low-pass prototype stages are transformed into real band biquads. Doing
+// this before the transform keeps the two skirts symmetric in prewarped
+// frequency, and avoids mismatched digital pole pairing between orders.
+struct AnalogStage { std::array<double,3> n{1,0,0},d{1,1,0}; int degree=1; };
+inline PowerPolynomial analogPower(const std::array<double,3>& p) noexcept
+{ return {p[0]*p[0],p[1]*p[1]-2*p[0]*p[2],p[2]*p[2]}; }
+inline AnalogStage morphPrototype(const AnalogStage& a,const AnalogStage& b,double t) noexcept
+{
+    const auto ad=analogPower(a.d),bd=analogPower(b.d),an=analogPower(a.n),bn=analogPower(b.n);
+    const double u=(1-t)/(ad.lo+ad.mid+ad.hi),v=t/(bd.lo+bd.mid+bd.hi);
+    const auto mix=[&](PowerPolynomial x,PowerPolynomial y){return factorPower({u*x.lo+v*y.lo,u*x.mid+v*y.mid,u*x.hi+v*y.hi});};
+    return {mix(an,bn),mix(ad,bd),2};
+}
+inline void appendBandStage(FilterDesign& out,const AnalogStage& stage,double k,double B,FilterType type) noexcept
+{
+    const bool stop=type==FilterType::notch;
+    using Pair=std::array<Complex,2>;
+    const auto bilinear=[](Complex p){return (1.0+p)/(1.0-p);};
+    const auto mapped=[&](Complex p,bool infinite)->Pair
+    {
+        if(infinite)return stop?Pair{bilinear({0,k}),bilinear({0,-k})}:Pair{Complex{1,0},Complex{-1,0}};
+        if(stop&&std::abs(p)<1e-40)return {Complex{1,0},Complex{-1,0}};
+        const Complex v=(stop?B/p:B*p)*.5,root=std::sqrt(v*v-k*k);
+        // Use the product of the roots to avoid cancellation for large p.
+        const auto large=std::abs(v+root)>=std::abs(v-root)?v+root:v-root;
+        return {bilinear(large),bilinear(k*k/large)};
+    };
+    const auto transform=[&](const std::array<double,3>& c)->std::array<Pair,2>
+    {
+        std::array<Pair,2> result{};
+        if(stage.degree==1){result[0]=mapped(c[1]==0?Complex{}:Complex{-c[0]/c[1],0},c[1]==0);return result;}
+        if(c[2]==0)
+        {
+            result[0]=mapped(c[1]==0?Complex{}:Complex{-c[0]/c[1],0},c[1]==0);result[1]=mapped({},true);return result;
+        }
+        const double disc=c[1]*c[1]-4*c[0]*c[2];
+        if(disc<0)
+        {
+            const auto p=mapped(Complex{-c[1]/(2*c[2]),std::sqrt(-disc)/(2*c[2])},false);
+            result[0]={p[0],std::conj(p[0])};result[1]={p[1],std::conj(p[1])};
+        }
+        else
+        {
+            const double large=(-c[1]-std::sqrt(disc))/(2*c[2]);
+            result[0]=mapped({large,0},false);result[1]=mapped({large!=0?c[0]/(c[2]*large):0,0},false);
+        }
+        return result;
+    };
+    const auto poles=transform(stage.d),zeros=transform(stage.n);
+    const Complex ref=stop?Complex{1,0}:std::polar(1.0,-2*std::atan(k));
+    const double gain=std::pow(stage.n[0]/stage.d[0],1.0/stage.degree);
+    for(int i=0;i<stage.degree;++i)
+    {
+        const auto& p=poles[i];const auto& z=zeros[i];
+        const double a1=-(p[0]+p[1]).real(),a2=(p[0]*p[1]).real(),b1=-(z[0]+z[1]).real(),b2=(z[0]*z[1]).real();
+        const double scale=gain*std::abs((1.0-p[0]*ref)*(1.0-p[1]*ref))/std::max(1e-80,std::abs((1.0-z[0]*ref)*(1.0-z[1]*ref)));
+        out.sections[out.count++]={scale,scale*b1,scale*b2,a1,a2};
+    }
+}
+inline FilterDesign progressiveBand(double rate,float hz,float gain,float q,FilterType type,double order) noexcept
+{
+    if(order<=1)return originalDesign(rate,hz,gain,q*static_cast<float>(order),false,type);
+    const double k=slopeK(rate,hz),B=k/q;
+    const bool bell=type==FilterType::bell;
+    FilterDesign d;d.count=0;
+    const auto append=[&](AnalogStage stage){appendBandStage(d,stage,k,B,type);};
+    if(order<=2)
+    {
+        const double rz=std::pow(10.0,gain/40.0),rp=1/rz,r2=std::sqrt(rz),p2=1/r2;
+        const AnalogStage a=bell?AnalogStage{{rz,1,0},{rp,1,0},1}:AnalogStage{};
+        const AnalogStage b=bell?AnalogStage{{r2*r2,std::sqrt(2.0)*r2,1},{p2*p2,std::sqrt(2.0)*p2,1},2}:AnalogStage{{1,0,0},{1,std::sqrt(2.0),1},2};
+        append(order==2?b:morphPrototype(a,b,order-1));
+    }
+    else
+    {
+        const double pairs=order*.5;const int n=static_cast<int>(pairs);const double t=pairs-n;
+        double centreProduct=1;
+        if(t>0&&!bell)
+        {
+            const double pair=movingPairQ(n,n,t),r=1-t;
+            append({{1,r/pair,r*r},{1,1/pair,1},2});centreProduct*=std::hypot(1-r*r,r/pair)*pair;
+        }
+        for(int i=n+(t>0&&bell?1:0)-1;i>=0;--i)
+        {
+            const double pair=bell?movingPairQ(n,i,t):(i==0?0.7071067811865476/centreProduct:movingPairQ(n,i,t));
+            if(bell)
+            {
+                const double share=(i==n?t:1.0)/pairs,rz=std::pow(10.0,gain*share/80.0),rp=1/rz;
+                append({{rz*rz,rz/pair,1},{rp*rp,rp/pair,1},2});
+            }
+            else{append({{1,0,0},{1,1/pair,1},2});centreProduct*=pair;}
+        }
+    }
+    std::sort(d.sections.begin(),d.sections.begin()+d.count,[](const auto& a,const auto& b){return a.a2<b.a2;});
+    return d;
+}
+inline FilterDesign design(double rate,float hz,float gain,float q,bool kill,FilterType type=FilterType::bell,float slope=defaultSlope,float tilt=100.0f) noexcept
+{
+    q=std::clamp(q,minQ,maxQ);slope=std::clamp(slope,minSlope,maxSlope);
+    if(slope==defaultSlope)
+    {
+        auto d=originalDesign(rate,hz,gain,q,kill,type,1,tilt);
+        return d;
+    }
+    if(kill)type=FilterType::notch;
+    FilterDesign d;
+    if(isCut(type))d=progressiveCut(rate,hz,q,type,slope/6.0);
+    else if(type==FilterType::lowShelf||type==FilterType::highShelf)d=progressiveShelf(rate,hz,gain,q,type,slope/6.0);
+    else if(type==FilterType::tilt)d=progressiveTilt(rate,hz,gain,q,tilt,slope/6.0);
+    else d=progressiveBand(rate,hz,gain,q,type,slope/12.0);
     return d;
 }
 // Double precision transposed direct form II. Linear interpolation between
@@ -375,64 +653,173 @@ private:
     SvfParameters current,target;
     std::array<State,2> states {};
 };
-// Cache designs at block rate. Preserve the original Bell/Kill realization;
-// newer shapes use the common SVF state space and inactive sections sleep.
-class Band
+// Preserve the original low-order Bell/Kill and SVF realization.
+class ClassicEndpoint
 {
 public:
     void prepare(double rate) noexcept
     {
-        sampleRate=std::max(1.0,rate); rampLength=std::max(1,static_cast<int>(sampleRate*.020));
-        legacy.prepare(sampleRate);
-        for (auto& section : sections) section.prepare(sampleRate);
-        reset();
+        rampLength=std::max(1,static_cast<int>(rate*.020));
+        legacy.prepare(rate);for(auto& section:sections)section.prepare(rate);reset();
     }
     void reset() noexcept
     {
-        legacy.reset(); for (auto& section : sections) section.reset();
-        valid=false; activeCount=0; mode=modeTarget=0.0; modeRemaining=0;
+        legacy.reset();for(int i=0;i<activeCount;++i)sections[i].reset();
+        activeCount=0;mode=modeTarget=0.0;modeRemaining=0;
     }
-    void configure(bool enabled,float hz,float gain,float q,bool kill=false,
-                   FilterType type=FilterType::bell,int slope=1,float tilt=100.0f) noexcept
+    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count,bool modern) noexcept
     {
-        const bool wanted=enabled && (kill || !usesGain(type) || std::abs(gain)>=0.0001f);
-        const bool modern=type!=FilterType::bell;
         const double nextMode=modern?1.0:0.0;
-        if (!legacy.running() && activeCount==0) { mode=modeTarget=nextMode; modeRemaining=0; }
-        else if (nextMode!=modeTarget) { modeTarget=nextMode; modeRemaining=rampLength; }
-        if (wanted && (!valid || hz!=lastHz || gain!=lastGain || q!=lastQ || kill!=lastKill || type!=lastType || slope!=lastSlope || (type==FilterType::tilt && !kill && tilt!=lastTilt)))
+        if(wanted)
         {
-            cached=design(sampleRate,hz,gain,q,kill,type,slope,tilt);
-            valid=true; lastHz=hz; lastGain=gain; lastQ=q; lastKill=kill; lastType=type; lastSlope=slope; lastTilt=tilt;
+            if(!legacy.running()&&activeCount==0){mode=modeTarget=nextMode;modeRemaining=0;}
+            else if(nextMode!=modeTarget){modeTarget=nextMode;modeRemaining=rampLength;}
         }
-        legacy.configure(wanted && !modern,cached.sections[0]);
-        activeCount=0;
-        for (int i=0;i<4;++i)
+        legacy.configure(wanted&&!modern,coeff[0]);
+        const int previousCount=activeCount;activeCount=0;
+        for(int i=0;i<std::max(previousCount,wanted&&modern?count:0);++i)
         {
-            sections[i].configure(wanted && modern && i<cached.count,cached.sections[i]);
-            if (sections[i].running()) activeCount=i+1;
+            sections[i].configure(wanted&&modern&&i<count,coeff[i]);
+            if(sections[i].running())activeCount=i+1;
         }
     }
-    bool running() const noexcept { return legacy.running() || activeCount!=0; }
+    bool running() const noexcept {return legacy.running()||activeCount!=0;}
     void process(float& left,float& right) noexcept
     {
-        if (modeRemaining>0) { mode+=(modeTarget-mode)/modeRemaining; if (--modeRemaining==0) mode=modeTarget; }
-        if (mode==0.0 && activeCount==0) { legacy.process(left,right); return; }
-        if (mode==1.0 && !legacy.running()) { for (int i=0;i<activeCount;++i) sections[i].process(left,right); return; }
-        float modernL=left,modernR=right;
-        legacy.process(left,right);
-        for (int i=0;i<activeCount;++i) sections[i].process(modernL,modernR);
-        left=static_cast<float>(left+(modernL-left)*mode); right=static_cast<float>(right+(modernR-right)*mode);
+        if(modeRemaining>0){mode+=(modeTarget-mode)/modeRemaining;if(--modeRemaining==0)mode=modeTarget;}
+        if(mode==0.0&&activeCount==0){legacy.process(left,right);return;}
+        if(mode==1.0&&!legacy.running()){for(int i=0;i<activeCount;++i)sections[i].process(left,right);return;}
+        float modernL=left,modernR=right;legacy.process(left,right);
+        for(int i=0;i<activeCount;++i)sections[i].process(modernL,modernR);
+        left=static_cast<float>(left+(modernL-left)*mode);right=static_cast<float>(right+(modernR-right)*mode);
     }
 private:
-    double sampleRate=44100.0, mode=0,modeTarget=0;
-    int rampLength=882,modeRemaining=0,activeCount=0,lastSlope=1;
-    bool valid=false,lastKill=false;
-    float lastHz=0,lastGain=0,lastQ=0,lastTilt=100;
-    FilterType lastType=FilterType::bell;
-    FilterDesign cached;
+    double mode=0,modeTarget=0;
+    int rampLength=882,modeRemaining=0,activeCount=0;
     Section legacy;
     std::array<ModernSection,4> sections;
+};
+// New high-order designs use fixed, individually stable SOS paths. Never
+// interpolate the internal states or coefficients of a moving cascade.
+class FixedEndpoint
+{
+    struct Path
+    {
+        std::array<Coefficients,maxSections> coeff{};
+        struct State {double z1=0,z2=0;};
+        std::array<std::array<State,maxSections>,2> state{};
+        int count=0;
+        bool matches(const std::array<Coefficients,maxSections>& c,int n) const noexcept
+        {
+            if(n!=count)return false;
+            for(int i=0;i<n;++i){const auto& a=coeff[i];const auto& b=c[i];if(a.b0!=b.b0||a.b1!=b.b1||a.b2!=b.b2||a.a1!=b.a1||a.a2!=b.a2)return false;}
+            return true;
+        }
+        void set(const std::array<Coefficients,maxSections>& c,int n) noexcept {coeff=c;state={};count=n;}
+        double tick(double x,int ch) noexcept
+        {
+            for(int i=0;i<count;++i)
+            {
+                auto& st=state[ch][i];const auto& c=coeff[i];const double y=c.b0*x+st.z1;
+                st.z1=c.b1*x-c.a1*y+st.z2;st.z2=c.b2*x-c.a2*y;
+                if(std::abs(st.z1)<1.0e-30)st.z1=0;
+                if(std::abs(st.z2)<1.0e-30)st.z2=0;
+                if(!std::isfinite(y)||!std::isfinite(st.z1)||!std::isfinite(st.z2)){st={};return 0;}
+                x=y;
+            }
+            return x;
+        }
+    };
+public:
+    void prepare(double rate) noexcept {ramp=std::max(1,static_cast<int>(rate*.020));reset();}
+    void reset() noexcept {paths={};current=changing=remaining=0;mix=target=0;}
+    bool running() const noexcept {return mix!=0.0||remaining!=0;}
+    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count) noexcept
+    {
+        if(wanted&&changing==0&&!paths[current].matches(coeff,count))
+        {
+            if(!running())paths[current].set(coeff,count);
+            else{paths[1-current].set(coeff,count);changing=ramp;}
+        }
+        const double next=wanted?1.0:0.0;
+        if(next!=target){target=next;remaining=ramp;}
+    }
+    void process(float& left,float& right) noexcept
+    {
+        if(!running())return;
+        if(remaining>0){mix+=(target-mix)/remaining;if(--remaining==0)mix=target;}
+        if(mix==0.0){reset();return;}
+        double l=paths[current].tick(left,0),r=paths[current].tick(right,1);
+        if(changing>0)
+        {
+            const int other=1-current;const double t=1.0-static_cast<double>(changing-1)/ramp;
+            l+=(paths[other].tick(left,0)-l)*t;r+=(paths[other].tick(right,1)-r)*t;
+            if(--changing==0)current=other;
+        }
+        left=static_cast<float>(left+(l-left)*mix);right=static_cast<float>(right+(r-right)*mix);
+    }
+private:
+    std::array<Path,2> paths{};
+    int ramp=882,current=0,changing=0,remaining=0;
+    double mix=0,target=0;
+};
+class EndpointBand
+{
+public:
+    void prepare(double rate) noexcept {ramp=std::max(1,static_cast<int>(rate*.020));classic.prepare(rate);fixed.prepare(rate);reset();}
+    void reset() noexcept {classic.reset();if(fixed.running())fixed.reset();mix=target=0;remaining=0;}
+    bool running() const noexcept {return classic.running()||fixed.running();}
+    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count,bool modern,bool useClassic) noexcept
+    {
+        if(wanted)
+        {
+            const double next=useClassic?0.0:1.0;
+            if(!running()){mix=target=next;remaining=0;}
+            else if(next!=target){target=next;remaining=ramp;}
+            if(useClassic){classic.configure(true,coeff,count,modern);if(mix==0.0&&remaining==0&&fixed.running())fixed.reset();}
+            else{fixed.configure(true,coeff,count);if(mix==1.0&&remaining==0&&classic.running())classic.reset();}
+        }
+        else {classic.configure(false,coeff,0,false);fixed.configure(false,coeff,0);}
+    }
+    void process(float& left,float& right) noexcept
+    {
+        if(remaining>0){mix+=(target-mix)/remaining;if(--remaining==0)mix=target;}
+        if(mix==0.0){classic.process(left,right);if(remaining==0&&fixed.running())fixed.reset();return;}
+        if(mix==1.0){fixed.process(left,right);if(remaining==0&&classic.running())classic.reset();return;}
+        float l=left,r=right;classic.process(left,right);fixed.process(l,r);
+        left=static_cast<float>(left+(l-left)*mix);right=static_cast<float>(right+(r-right)*mix);
+    }
+private:
+    ClassicEndpoint classic;FixedEndpoint fixed;
+    int ramp=882,remaining=0;double mix=0,target=0;
+};
+// A single designed cascade at every slope. Parallel paths are used only
+// temporarily when a real parameter change requires a click-safe transition.
+class Band
+{
+public:
+    void prepare(double rate) noexcept {sampleRate=std::max(1.0,rate);path.prepare(sampleRate);reset();}
+    void reset() noexcept {path.reset();valid=false;}
+    void configure(bool enabled,float hz,float gain,float q,bool kill=false,
+                   FilterType type=FilterType::bell,float slope=defaultSlope,float tilt=100.0f) noexcept
+    {
+        const bool wanted=enabled&&(kill||!usesGain(type)||std::abs(gain)>=0.0001f);
+        if(wanted&&(!valid||hz!=lastHz||gain!=lastGain||q!=lastQ||kill!=lastKill||type!=lastType||slope!=lastSlope||(type==FilterType::tilt&&!kill&&tilt!=lastTilt)))
+        {
+            cached=design(sampleRate,hz,gain,q,kill,type,slope,tilt);
+            valid=true;lastHz=hz;lastGain=gain;lastQ=q;lastKill=kill;lastType=type;lastSlope=slope;lastTilt=tilt;
+        }
+        path.configure(wanted,cached.sections,cached.count,type!=FilterType::bell||cached.count!=1,cached.classic);
+    }
+    bool running() const noexcept {return path.running();}
+    void process(float& left,float& right) noexcept {path.process(left,right);}
+private:
+    double sampleRate=44100;
+    bool valid=false,lastKill=false;
+    float lastHz=0,lastGain=0,lastQ=0,lastTilt=100,lastSlope=defaultSlope;
+    FilterType lastType=FilterType::bell;
+    FilterDesign cached;
+    EndpointBand path;
 };
 // Route the unchanged filter core in the L/R and M/S bases. Only bases
 // needed by the current or outgoing mode are processed. Route changes are
@@ -451,7 +838,7 @@ public:
         lrUsed=msUsed=false;
     }
     void configure(bool enabled,float hz,float gain,float q,bool kill,
-                   FilterType type,int slope,ChannelMode mode,bool mono=false,float tilt=100.0f) noexcept
+                   FilterType type,float slope,ChannelMode mode,bool mono=false,float tilt=100.0f) noexcept
     {
         if (mono && mode==ChannelMode::side) enabled=false;
         mode=effectiveChannel(mode,mono);

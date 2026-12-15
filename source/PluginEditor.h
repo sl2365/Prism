@@ -204,8 +204,8 @@ private:
     juce::Label information;
 
     static constexpr int designWidth = 926;
-    static constexpr int collapsedDesignHeight = 326;
-    static constexpr int expandedDesignHeight = 580;
+    static constexpr int collapsedDesignHeight = 376;
+    static constexpr int expandedDesignHeight = 630;
     int activeDesignHeight() const noexcept
     {
         return sequencerOpen ? expandedDesignHeight : collapsedDesignHeight;

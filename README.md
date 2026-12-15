@@ -23,7 +23,7 @@
 - **Dynamic EQ, transient/sustain processing, spectrum analysis and automatic gain compensation.**
 - **MIDI Learn, portable presets, user sequences and customisable themes.**
 
-Credits: Many thanks to Artvera for the logo.
+Credits: Many thanks to Artvera for the logo and background graphics.
 
 ## Requirements
 
@@ -40,6 +40,7 @@ Credits: Many thanks to Artvera for the logo.
 | [Quick start](#quick-start) | Start shaping your sound |
 | [Signal flow](#signal-flow) | Understand the audio path |
 | [EQ and graph](#eq-and-graph) | Create, edit and monitor filters |
+| [Global EQ shaping](#global-eq-shaping) | Group movement, bipolar gain scaling and multi-band monitoring |
 | [Kill switches and Invert](#kill-switches-and-invert) | Perform rhythmic frequency cuts |
 | [Kill filter and presets](#kill-filter-and-presets) | Reject complete frequency ranges |
 | [Dynamic and transient EQ](#dynamic-and-transient-eq) | Shape the response to the input signal |
@@ -118,15 +119,15 @@ Prism supports up to 16 independent, numbered and colour-coded points.
 | Graph gesture | Result |
 | --- | --- |
 | Double-click empty space | Add a point |
-| Click a point | Open its floating controls |
+| Left-click a point | Open its floating controls |
 | Drag horizontally | Change frequency (20 Hz–20 kHz) |
 | Drag vertically | Change gain (-36 to +36 dB, where applicable) |
 | Scroll over a point | Adjust Q, or width for a Kill point |
 | Shift + drag/scroll | Fine adjustment |
-| Middle-click a point | Bypass or enable that point |
+| Middle-click a point | Monitoring Mode off: toggle bypass. On: toggle solo. Neither opens the popup. |
 | Double-click a point | Reset its gain to 0 dB |
 | Ctrl-click | Add or remove a point from a multi-selection |
-| Right-click | Point or graph options |
+| Right-click | Point or graph options only; does not open the point editor |
 
 Frequency is logarithmic. Gain-independent filters sit on the 0 dB line and retain their stored gain even though the gain knob is disabled. Q normally ranges from 0.1 to 20.
 
@@ -138,17 +139,17 @@ Frequency is logarithmic. Gain-independent filters sit on the 0 dB line and reta
 | FREQ | Centre, pivot or cutoff frequency |
 | GAIN | Boost or cut, where supported |
 | Q | Width, resonance or transition shape, depending on type |
-| Slope | Cut-filter steepness or Kill boundary sharpness |
+| SLOPE | Continuous nominal 6–96 dB/oct order/edge sharpness for ordinary filters; Soft/Sharp/Max for Kill |
 | Point LED | Enable or bypass the point |
 | K | Assign the point to a Kill switch |
 | Headphones | Temporarily monitor the selected band |
-| ST / L / R / M / S | Choose Stereo, Left, Right, Mid or Side |
+| ST / LT / RT / MD / SD | Choose Stereo, Left, Right, Mid or Side |
 | X | Close the panel without changing the point |
 | Red bin | Delete the point and its point-specific assignments |
 
 Drag the **POINT** title to reposition the floating panel anywhere inside the EQ area. Its position is retained while working with that point; closing it or selecting another point restores automatic placement. The panel temporarily hides during graph dragging, but stays stationary during knob edits.
 
-The `::` headings for FREQ, GAIN, Q and TILT (where applicable) can be dragged into sequencer TARGETS. The point controls also support host automation and MIDI Learn, including filter type, slope and channel selection.
+The `::` headings for FREQ, GAIN, Q, SLOPE and TILT (where applicable) can be dragged into sequencer TARGETS. The point controls also support host automation and MIDI Learn, including filter type, slope and channel selection.
 
 #### Filter types
 
@@ -164,7 +165,15 @@ The `::` headings for FREQ, GAIN, Q and TILT (where applicable) can be dragged i
 | Tilt | Apply opposing boosts and cuts around a pivot |
 | Kill | Deeply reject the range between LOW and HIGH |
 
-**Cut filters:** select 6, 12, 24, 36 or 48 dB/octave. The first-order 6 dB/octave cut has no resonance adjustment unless Kill overrides it. Higher-order cuts use a Butterworth response at Q ≈ 0.7071; adjusting Q changes one section's damping rather than multiplying resonant peaks.
+**SLOPE:** All eight conventional shapes have a rotary from 6 to 96 dB/oct (0.1 dB/oct resolution). The 12 dB/oct default retains the original sound. SLOPE supports normal/fine mouse gestures, numeric entry, reset, MIDI Learn, automation and drag-to-sequencer assignment. DYN stays separate for gain-capable filters.
+
+- **Low/High Cut:** Progressively steeper rejection. At full 12 dB/oct order increments the cut uses Butterworth-derived orders; intermediate settings move pole/zero pairs to approximate the requested slope. At 6 dB/oct the cut is first-order and has no resonance. Above 12 dB/oct Q sets the gain at FREQ while SLOPE controls rejection and the concentration of the resonant edge.
+- **Low/High Shelf and Tilt:** Higher orders sharpen the finite-gain transitions while preserving the shelf gain and pivot. Q controls edge resonance; a true first-order shelf at 6 dB/oct has no resonance. High Q may create an intentional peak or dip at the edge.
+- **Bell, Notch and Band Pass:** A progressively higher-order band prototype sharpens both skirts in prewarped frequency, retaining the centre and the Q-controlled width. The 6–12 range softens the original shape. At 96 the band-pass has up to 48 dB/oct asymptotic rejection per skirt.
+- **Intermediate settings:** A single stable, minimum-phase cascade is designed at each slope, using power-domain polynomial factorisation and continuous pole/zero movement instead of mixing different orders' complex outputs. This eliminates steady-state cancellation between orders. Fractional slopes and finite-gain edge sharpness are nominal rather than literal asymptotic rates. The graph uses the same settled transfer as the audio.
+- **Kill:** retains the separate Soft/Sharp/Max elliptic boundary modes and existing LOW/HIGH audition behaviour. Ordinary headphone monitoring auditions the frequency/Q region using the effective SLOPE setting.
+
+High-order paths use 20 ms whole-filter transitions for parameter changes and can ring or settle more slowly. During a moving control gesture these temporary transitions can differ from the graph of the settled target. Fast modulation and large Q/gain values can be demanding; use slower sweeps or gentler slopes where needed. Only audible or outgoing paths process audio; no additional plugin latency is reported.
 
 **Tilt:** the additional TILT control ranges from -100% to 100%. At 100%, the original opposing-shelf shape is used; -100% reverses it. Intermediate settings move the two regions across one another, cancelling at the midpoint without changing the stored GAIN. FREQ sets the pivot, Q shapes the transitions and GAIN defines the end-to-end difference. TILT supports MIDI Learn, automation and sequencer assignment.
 
@@ -174,10 +183,10 @@ New points start as Bell with a stored 12 dB/octave slope. Changing type retains
 
 | Mode | Processes |
 | --- | --- |
-| Stereo | Both channels |
-| Left / Right | The selected channel only |
-| Mid | Shared L+R component |
-| Side | Difference L−R component |
+| ST — Stereo | Both channels |
+| LT / RT — Left / Right | The selected channel only |
+| MD — Mid | Shared L+R component |
+| SD — Side | Difference L−R component |
 
 In mono, Stereo, Left, Right and Mid process the mono signal; Side is inactive.
 
@@ -193,14 +202,20 @@ Enable **Snap to Note** from the graph context menu to snap new points and horiz
 
 Click the headphones button or choose **Solo band** in the point menu.
 
-- Ordinary points audition a unity-peak band-pass following effective FREQ, Q and channel mode, including modulation.
+- Ordinary points audition a unity-peak band-pass following effective FREQ, Q, SLOPE and channel mode, including modulation. It isolates the selected region rather than reproducing the normal EQ filter shape or gain; switch monitoring off to compare the actual EQ effect.
 - Kill points audition their LOW–HIGH range using the selected Soft, Sharp or Max slope.
 - Monitoring works regardless of the point's gain, bypass or Kill switch state, even when other Kill points mute the entire spectrum.
 - In Left/Right mode only that channel is heard; Mid/Side isolate the selected component.
 
 Use **MIX = 100%** for an isolated audition. The normal EQ keeps processing in parallel and monitoring crossfades in/out over 20 ms without altering any settings. The graph shows SOLO P# and a coloured audition response overlay; the spectrum shows the actual audio.
 
-Click headphones again, select another point, dismiss the popup, hide/close the editor or load a preset/project to stop monitoring. Solo is temporary and is not saved or automatable.
+By default, only one point can be monitored. Click headphones again, select another point, or dismiss the popup to stop the current audition.
+
+For several bands, switch on the toolbar **Monitoring Mode** (headphones). Middle-click any desired point directly on the graph, or use the headphones in its popup. Middle-click again to remove that point from monitoring. This does not open its popup or change its bypass state.
+
+Active headphone icons and outer rings highlight, with a coloured audition overlay for each monitored point. You can select other points or close their popups without cancelling the latched auditions. Turn Monitoring Mode off to clear all auditions and restore normal EQ processing, including any pre-existing point bypass states. With the mode off, middle-click returns to normal bypass switching. The individual headphones remain available for single-point auditions.
+
+The audition branches are combined in parallel and level-normalised by the number of active bands. Overlapping bands can interact in phase; this is an audition mix, not a mathematically exact union of frequency ranges. A single audition retains the existing level. The normal EQ/Kill chain keeps running underneath. Hiding or closing the editor, opening the browser or loading a preset/project clears audition selections. Solo and its latch are temporary, not saved or automatable.
 
 #### Reading the graph
 
@@ -208,7 +223,7 @@ The numbered handle represents a point's editable base position. A coloured line
 
 ```mermaid
 flowchart LR
-    A[Editable base point] -->|Sequencer or Dynamic EQ| B[Effective point response]
+    A[Editable base point] -->|Sequencer, AMOUNT or Dynamic EQ| B[Effective point response]
     B --> C[Combined EQ curve]
     B --> D[Piano note highlight]
 ```
@@ -230,11 +245,27 @@ Choose **Freeze spectrum** after a valid trace has been captured to hold both tr
 
 Display options are saved per DAW instance, not in sound presets. Hiding both spectra, freezing them or closing the editor stops unnecessary analyser work. If either trace is visible, both input and output taps are analysed.
 
+### Global EQ shaping
+
+The toolbar and the existing MIX/OUT sidebar keep all controls outside the EQ display.
+
+| Control | Use |
+| --- | --- |
+| Move All (four arrows, immediately left of Monitoring Mode) | Switch on, then drag any point to move all created points together. |
+| AMOUNT (sidebar) | Bipolar rotary: -100% to 100%, default 100%. |
+| Monitoring Mode (headphones) | Off: middle-click toggles bypass. On: middle-click toggles individual auditions. Turning off clears all auditions. |
+
+**Move All:** horizontal movement preserves relative logarithmic frequency spacing, including Kill LOW/HIGH widths. Vertical movement offsets the gain of bell, shelf and tilt points together; cut, notch, band-pass and Kill points have no vertical gain adjustment. The entire group stops at a shared limit to avoid squeezing its shape. If the ranges cover the full frequency span, horizontal group movement is limited until the ranges are narrowed. The gesture edits the stored point parameters, not the audio pitch. It does not add a SHIFT parameter. The toggle is temporary and is not saved.
+
+**AMOUNT:** 100% is the original gain; 50% halves it in dB; 0% removes gain-based boosts and cuts; -100% reverses their sign. For example, +6 dB becomes -6 dB at -100%. The dynamic maximum RANGE is scaled and reversed too. Cut, notch, band-pass and Kill rejection, MIX, OUT and Gate remain independent. The response and guides show the effective gains. The original point settings are unchanged. This mirrors gain settings; it is not an exact mathematical inverse of a nonlinear or dynamic processor.
+
+AMOUNT supports MIDI Learn, host automation and drag-to-sequencer assignment. Double-click or middle-click to reset to 100%; the usual saved-state reset remains available.
+
 ### Kill switches and Invert
 
-The seven numbered header switches are assignable to any EQ point. The assignment number uses its point colour; **red indicates active Kill**.
+The seven compact K1–K7 header switches are assignable to any EQ point. The assignment number uses its point colour; **red indicates active Kill**.
 
-Assign a point using **K** in its popup, the point's right-click menu, or the switch's assignment menu (right-click an assigned switch or click an empty one).
+Assign a point using **K** in its popup, the point's right-click menu, or the switch's assignment menu (right-click an assigned switch or click an empty one). Choose **Clear** in the switch menu to remove its assignment.
 
 #### Two ways to reject frequencies
 
@@ -299,7 +330,7 @@ Select **Kill** in a point's filter-type dropdown to create a visible frequency 
 
 LOW and HIGH remain independently adjustable. Scroll stops at the frequency limits and does not move the centre. Crossed boundaries are ordered internally. LOW at 20 Hz extends to DC; HIGH at 20 kHz extends to Nyquist.
 
-The graph shows both boundaries, a coloured region and a numbered handle even when the assigned switch is off. An unassigned enabled Kill point rejects its range continuously; assigning it to a switch makes that switch control its rejection.
+The graph shows both boundaries, a coloured region and a numbered handle even when the assigned switch is off. An unassigned enabled Kill point rejects its range continuously; assigning it to a switch makes that switch control its rejection. The region, boundaries and point highlight stay bright when unassigned or assigned with the switch released. An effective Kill switch dims its point and region until released (including INV and sequencer changes). Bypassed points remain dim.
 
 #### Width versus slope
 
@@ -318,7 +349,7 @@ Changing width moves LOW and HIGH. Changing slope controls the steepness of the 
 
 The filters use double-precision elliptic IIR sections, with nominal 112 dB stopband rejection and approximately 0.1 dB passband ripple per filter. All three slopes target the same stopband rejection. These are causal filters, not ideal brick walls: steep settings can ring and do not instantly remove all transient energy. No extra plugin latency is reported. The graph displays the steady-state response within its ±36 dB scale.
 
-LOW, HIGH and SLOPE support automation and MIDI Learn. Use the Kill switch for sequencer control; direct sequencing of range boundaries, Dynamic EQ and signal-part weighting are not supported for this filter type. Other stored point settings remain available when changing types.
+LOW, HIGH and SLOPE support automation and MIDI Learn. Drag LOW or HIGH into a sequencer to animate either boundary independently, or sequence the assigned Kill switch to rhythmically enable rejection. The graph, monitoring and coverage detection follow the effective boundaries. Fast motion changes the filter using its existing 20 ms crossfades; ringing and settling remain audible at steep settings, particularly at low frequencies. For smoother sweeps use slower modulation, gentler slopes or smaller Depth. Dynamic EQ and signal-part weighting are not supported for this filter type. Other stored point settings remain available when changing types.
 
 #### Factory Kill EQ presets
 
@@ -353,7 +384,15 @@ The five factory presets are created on first launch if absent. Existing files a
 
 #### Dynamic EQ
 
-Right-click a Bell, Low Shelf, High Shelf or Tilt point and tick **Dynamic EQ**. Its floating panel expands to reveal four controls:
+For a Bell, Low Shelf, High Shelf or Tilt point, click **DYN OFF** in the floating panel to enable Dynamic EQ. Further clicks cycle through **DYN INT** (main input), **DYN EXT** (external sidechain) and **DYN OFF**. The active mode is highlighted; the four dynamics controls appear in either active mode. The original right-click commands are still available.
+
+| Mode | Detector |
+| --- | --- |
+| OFF | Static EQ |
+| INT | Main input |
+| EXT | External sidechain |
+
+The expanded panel contains four controls:
 
 | Control | Range | Init | Purpose |
 | --- | --- | --- | --- |
@@ -375,17 +414,17 @@ flowchart LR
 
 The detector respects the selected channel mode. Stereo links channels using the larger detected amplitude. Attack/Release describe the detector; the EQ itself follows the smoothed gain target. The original graph point remains editable while the response follows the current dynamic target. Kill and point bypass take precedence.
 
-Dynamics settings are retained when switching to an unsupported filter type. FREQ/GAIN/Q sequencing continues to work. The four dynamics knobs support MIDI Learn and automation, but are not separate sequencer targets. All points start static.
+Dynamic EQ varies the gain of a filter in response to the detected signal level; it does not vary slope. Low Cut, High Cut, Notch, Band Pass and Kill do not have an adjustable gain in Prism, so they do not support this detector-driven gain change. Dynamics settings are retained when switching to an unsupported filter type. FREQ/GAIN/Q sequencing continues to work. The four dynamics knobs support MIDI Learn and automation, but are not separate sequencer targets. All points start static.
 
 #### External sidechain
 
-Right-click a dynamic point and select **Dynamic EQ detector → Internal input / External sidechain**. Internal is the default. To use External, route audio to Prism's optional mono/stereo sidechain input in your host.
+Select **DYN EXT** in the point popup, or right-click a dynamic point and select **Dynamic EQ detector → External sidechain**. Internal is the default. To use External, route audio to Prism's optional mono/stereo sidechain input in your host.
 
 The sidechain is used only for detection and is never mixed into the audio output. A mono sidechain is duplicated for detection (so Side detects silence). If the sidechain bus is disabled or silent, dynamic gain returns toward neutral rather than falling back to the main input. The source is saved and automatable; monitoring and spectrum still use the main signal.
 
 #### Transient and sustain EQ
 
-Right-click a point and choose **Signal part → All / Transient / Sustain**.
+Click the point popup’s **ALL → TRANSIENT → SUSTAIN** button to cycle Signal Part directly. The two selective modes are highlighted. The original right-click **Signal part** submenu remains available. The button supports MIDI Learn and is hidden for Kill points; the stored choice is retained if you change filter type.
 
 | Mode | Behaviour |
 | --- | --- |
@@ -454,7 +493,7 @@ Both dials support the standard drag, scroll, Shift and reset gestures. Hover or
 
 Target-choice IDs are saved but are not host-automatable or MIDI-learnable; presets and DAW states with invalid or duplicate assignments are rejected. The target parameter's own normal automation remains available.
 
-Available targets include FREQ, GAIN, Q and TILT for each of the 16 EQ points, seven Kill switches, INV and shared sequencer/output controls (94 choices in total). Only applicable controls are available for each point. Direct right-click sequencer assignment is not implemented; use the drag handles.
+Available targets include FREQ, GAIN, Q, TILT, LOW and HIGH for each of the 16 EQ points, seven Kill switches, INV, AMOUNT and shared sequencer/output controls (127 choices in total). Only applicable controls are available for each point. Direct right-click sequencer assignment is not implemented; use the drag handles.
 
 #### Timing and shape controls
 
@@ -465,7 +504,7 @@ Available targets include FREQ, GAIN, Q and TILT for each of the 16 EQ points, s
 | START / END | Define the playback range; LINK connects range adjustment |
 | DIRECTION | Choose how the range is played |
 | Polarity | Unipolar +, Bipolar or Unipolar - |
-| ATT / REL | Smooth rising and falling modulation |
+| SQ ATT / SQ REL | Smooth rising and falling modulation |
 | DEPTH | Shape the overall strength of the stored pattern |
 | OFFSET | Apply an overall offset to the pattern |
 | WAVEFORM | Generate a modulation shape |
@@ -499,7 +538,7 @@ Scroll WAVEFORM or USER to step through adjacent choices or saved sequences. The
 1. Select Sine, Bipolar, Forward and START 1 / END 32.
 2. Assign one point's FREQ and GAIN to two different target slots in the same bank.
 3. Set the right-hand Phase dials to 0° for FREQ and 90° for GAIN.
-4. Adjust their left-hand Depth dials independently. Use ATT/REL to smooth the movement.
+4. Adjust their left-hand Depth dials independently. Use SQ ATT / SQ REL to smooth the movement.
 
 ```text
                        Gain +
@@ -547,7 +586,7 @@ Rest         ─────────────────────
 
 *High line = passing audio; low line = gating. Actual transitions are smoothed.*
 
-SHORT adjusts the opening duration from 10–60% of a step; LONG from 65–95%. Use the GATE arrows to rotate the Gate pattern without changing modulation step values. Randomisation is also available. Gate controls and the step grid remain editable when Gate Mode is OFF.
+SHORT adjusts the opening duration from 10–60% of a step; LONG from 65–95%. GT ATT and GT REL control the opening and closing envelope independently (1–100 ms per-stage time constants, default 2 ms). A two-stage S-shaped envelope softens the initial gain change and preserves continuity when a pulse is interrupted. Switching Gate OFF smoothly restores full gain using GT ATT. The new envelope takes longer to settle than the original one-pole; longer settings can overlap subsequent steps. Very short settings may still sound sharp on bass-heavy material. Drag their headings onto a sequencer target or use MIDI Learn and automation. The two times are also saved with user sequences. Use the GATE arrows to rotate the Gate pattern without changing modulation step values. Randomisation is also available. Gate controls and the step grid remain editable when Gate Mode is OFF.
 
 #### Shared timing and dimming
 
@@ -562,7 +601,7 @@ SEQ 1's RATE, HOST SYNC, START, LINK, END and DIRECTION remain available wheneve
 
 Here, SEQ 1 modulation is on only when both the master and bank LEDs are enabled. SEQ 2/3 timing follows only their own modulation power.
 
-Gate step colours follow the SEQ 1 theme colour regardless of which bank is selected. Other Gate controls retain their normal theme colours. The Gate row, arrows and SHORT/LONG controls dim only when Gate Mode is OFF; its mode options remain fully visible. Its active-step marker follows its own active state, using the same clock as SEQ 1. Inactive modulation paths are skipped; SEQ 1's shared clock runs whenever either engine requires it.
+Gate step colours follow the SEQ 1 theme colour regardless of which bank is selected. Other Gate controls retain their normal theme colours. The Gate row, arrows and SHORT/LONG/GT ATT/GT REL controls dim only when Gate Mode is OFF; its mode options remain fully visible. Its active-step marker follows its own active state, using the same clock as SEQ 1. Inactive modulation paths are skipped; SEQ 1's shared clock runs whenever either engine requires it.
 
 ### MIDI Learn
 
@@ -639,7 +678,7 @@ Back up `Prism_Data` with the plugin. If the portable Settings folder cannot be 
 
 #### Preset compatibility
 
-The current development state schema is **17**. Older development presets and host states are incompatible; Prism does not migrate them. If upgrading from the earlier Kill preset implementation, move the old factory presets out of `Presets` before launch so the current versions can be generated. Do not discard your custom presets. The current factory folder is **Kill EQ**, not Kill or Kill Points.
+The current development state schema is **21**. Older development presets and host states are incompatible; Prism does not migrate them. When upgrading from a schema earlier than 21, move the older factory `Default/INIT.prismpreset` and `Kill EQ` presets outside `Presets` so the current versions can be generated. Do not discard your custom presets. The current factory folder is **Kill EQ**, not Kill or Kill Points.
 
 ### Appearance and zoom
 
@@ -653,7 +692,7 @@ Click the visible logo to open the zoom menu. Choose 75–300% in 25% increments
 | --- | --- |
 | 0% | Background artwork |
 | 50% | Centre gradient (charcoal by default) |
-| 100% | Effect-colour gradient |
+| 100% | Effect-colour gradient (#753632 upper endpoint by default) |
 
 The knob blends continuously between these positions. The main and sequencer surrounds share a vertical gradient but remain visually separate. The colour bar and target Depth/Phase accents use the right gradient's top colour, independently of the bar's opacity.
 
@@ -713,6 +752,7 @@ Use this checklist after compiling or updating Prism:
 | Build | No errors or warnings; host reports the expected version |
 | Audio | Default transparency, normal EQ, MIX/OUT, bypass, mono/stereo and safe output levels |
 | Kill | Each factory layout, individual rejection, full wet silence, restoration, independent M/T and INV, monitoring; test both modes with the preset browser open |
+| Monitoring | Middle-click bypass with mode off; middle-click solo with mode on; multiple auditions, popup headphones, and restoration of existing bypass states when mode is switched off |
 | Sequencers | Target assignment/transfer, independent bank power, matched HOST SYNC timing, Depth/Phase and reset gestures |
 | Gate | Works with all modulation off; correct routing and timing-control dimming |
 | MIDI | Learn, clear, nudge, persistence, host automation and editor-closed operation |

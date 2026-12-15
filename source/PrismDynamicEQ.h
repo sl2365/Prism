@@ -17,7 +17,7 @@ class DynamicBand
 public:
     void prepare(double rate) noexcept { sampleRate=std::max(1.0,rate); band.prepare(sampleRate); timingWeight.prepare(sampleRate); reset(); }
     void reset() noexcept { band.reset(); timingWeight.reset(); clearDetector(); dynamic=false; }
-    void configure(bool enabled,float hz,float gain,float q,bool kill,FilterType type,int slope,ChannelMode mode,bool mono,
+    void configure(bool enabled,float hz,float gain,float q,bool kill,FilterType type,float slope,ChannelMode mode,bool mono,
                    DynamicSettings settings,float tilt=100.0f) noexcept
     {
         const bool wanted=enabled && !kill && usesGain(type) && settings.enabled && settings.range!=0 && !(mono && mode==ChannelMode::side);
@@ -112,6 +112,6 @@ private:
     float detectorHz=0,detectorQ=0,attackMs=0,releaseMs=0,threshold=-24,range=-6,offset=0;
     float base=0,frequency=1000,quality=.707f,orientation=100;
     FilterType shape=FilterType::bell; ChannelMode channel=ChannelMode::stereo;
-    int slopeIndex=1,counter=0; bool dynamic=false,isMono=false,externalDetector=false;
+    float slopeIndex=defaultSlope; int counter=0; bool dynamic=false,isMono=false,externalDetector=false;
 };
 }

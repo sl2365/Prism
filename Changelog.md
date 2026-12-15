@@ -1,3 +1,61 @@
+## v1.23.16 — S-shaped Gate envelopes
+
+- Replace the single-pole Gate gain with two cascaded smoothing stages, retaining the 1–100 ms range and 2 ms defaults. Preserve intermediate envelope state when a pulse is interrupted. Release outgoing INPUT/EFFECT/OUTPUT routes to unity smoothly on Gate OFF or route changes; no hard gain reset. Preserve Gate clock, step durations, controls, parameter IDs and preset schema (21). The changed shape has longer settling; audio differs during Gate edges. No additional latency or allocation. Resources excluded; Windows compilation and host listening pending.
+
+## v1.23.15 — Direct Signal Part selection
+
+- Add a three-state ALL / TRANSIENT / SUSTAIN button to the existing point popup for all eight conventional types, matching DYN styling. Hide for Kill; preserve context menu, stored choices and existing DSP. Support host automation and MIDI Learn through the existing Timing parameter. No geometry or schema changes (21). Resources excluded; Windows compilation and host visuals pending.
+
+- Warning-fix revision: rename the local Signal Part caption array to avoid hiding the class member (MSVC C4458). Retain full ALL / TRANSIENT / SUSTAIN labels and original popup layout.
+
+## v1.23.14 — Sequencer spacing and envelope captions
+
+- Move HOST SYNC and WAVEFORM 16 px left, reduce the SEQ selector layout width to 64 px, and retain USER and ANIMATE positions. Move all Gate routing radios and the four Gate knobs 12 px right. Keep RATE, START, LINK, END, DIRECTION, step grid and TARGETS fixed. Use SQ ATT / SQ REL for modulation envelope captions and GT ATT / GT REL for Gate envelope captions, including matching label/control help prefixes. Gate envelope headings are 58 px wide and remain centred on their knobs. Both projects use identical sequencer layout; retain existing parameter IDs, host/target names, DSP and schema. Resources excluded; Windows compilation and host visual verification pending.
+
+## v1.23.13 — Gate envelope minimum
+
+- Raise Gate ATT/REL minimum to 1 ms in the parameter ranges, rotaries and effective DSP, including sequencer modulation. Keep 100 ms maximum, 0.1 ms resolution and 2 ms defaults. No layout, timing, parameter ID or state schema changes (21). Existing normalized automation may map to slightly different times. Resources excluded; Windows compilation and listening tests pending.
+
+## v1.23.12 — Gate attack/release and sequencer alignment
+
+- Added independent Gate attack and release (0–100 ms, default 2 ms), with shared Gate sequencing, saved state and user-sequence support. Moved Gate Mode left of SHORT/LONG, added ATT/REL to their right, and aligned OFFSET to ATT/REL values. Existing Gate routes and timing retained. State schema 21; new targets appended. Factory effect accent and popup borders now #753632. Resources excluded; Windows compilation and host testing pending.
+
+## v1.23.11 — Theme colour and Kill range highlighting
+
+- Use #753632 for the factory right-hand theme gradient upper endpoint and release/download badge; retain the darker gradient endpoint, other palette roles and saved custom themes. Preserve the updated Artvera credits. Keep unassigned and released Kill ranges bright, dim effective assigned Kill ranges and their point highlights; keep bypass dimming, response calculation, monitoring, DSP and schema 20 unchanged. Resources excluded; Windows build and host visuals pending.
+
+## v1.23.10 — Graph monitoring shortcuts
+
+- When the toolbar headphones are lit, middle-click any created EQ point to toggle its band audition directly without opening its editor. When unlit, middle-click retains normal point bypass. Switching Monitoring Mode off clears all auditions without modifying bypass states. Keep individual headphone buttons and context menu Solo. Update help and user guide; no changes to DSP, geometry, parameter IDs or schema 20. Windows build and host interaction verification pending. Resources excluded.
+
+## v1.23.9 — Slope-aware band monitoring
+
+- Pass the effective conventional SLOPE into the existing headphone audition path and its response overlay. Replace the single fixed-order audition section with the slope-capable band-pass engine. Preserve default audition, Kill monitoring, normal EQ DSP, routing, latch and schema 20.
+
+## v1.23.8 — Progressive variable slope DSP
+
+- Replace stationary adjacent-order complex-output blending with a single minimum-phase cascade. Use power-domain factorisation and smoothly introduced pole/zero pairs; preserve the filter pivot, shelf gain, band centre and cut Q response. Use symmetric band-prototype transformations to sharpen both skirts. Keep the original 12 dB/oct sound, existing SLOPE knob and all parameter/target IDs, graph and popup geometry, Kill DSP and schema 20. Temporary high-order parameter transitions retain their 20 ms whole-filter crossfades; fractional slopes remain nominal, and high-Q resonance can ring. Standalone default, response, stability, high-Q audio and modulation checks passed. Windows build, host listening/UI and CPU measurement pending. Resources excluded.
+
+## v1.23.7 — Continuous variable EQ slopes
+
+- Add a 6–96 dB/oct nominal continuous SLOPE knob to every conventional filter, including Bell, Shelf, Notch, Band Pass and Tilt. Keep the original 12 setting and independent DYN shortcut. Use higher-order stable SOS designs, adjacent-order response blending and whole-filter 20 ms crossfades for moving high-order paths; preserve Kill Soft/Sharp/Max. Add 16 sequencer slope targets (128–143), live graph transfer and animated knob indication, MIDI/automation support and deletion cleanup. Widen only the floating conventional point editor. Schema 20; factory presets regenerate if absent. Standalone default regression, response and rapid-change tests passed; Windows build, host listening/UI and CPU measurement pending. Resources excluded.
+
+## v1.23.6 — Point interactions and captions
+
+- Separate left-click point editing, right-click context menu and middle-click bypass. Keep the popup closed after context-menu Dynamic EQ changes. Stop unhandled wheel events from the point editor reaching the graph and selecting or editing a point underneath. Retain normal knob and ComboBox scrolling. Rename Kill Unassign to Clear and use ST/LT/RT/MD/SD channel captions. Match Dynamic EQ context eligibility to the existing gain-based DSP. No DSP, layout, parameter IDs or schema 19 changes. Windows build and host checks pending. Resources excluded.
+
+## v1.23.5 — Point dynamics shortcut and toolbar alignment
+
+- Move AMOUNT up 3 px and AGC down 3 px, with the readout fitted between them. Move the four-arrow Move All toggle immediately left of Monitor Latch. Add a compact DYN OFF / DYN INT / DYN EXT button to the existing gain-capable point panel, reusing the two existing Dynamic and External parameters and retaining the context menu. No DSP, parameter IDs, schema 19 or graph-size changes. Windows build and host GUI checks pending. Resources excluded.
+
+## v1.23.4 — Graph-first performance controls
+
+- Remove global SHIFT and both graph faders. Keep LOW/HIGH sequencing; convert AMOUNT to a bipolar -100–100% sidebar rotary with original gain at 100%. Add shared-limit group dragging via the Move All toolbar toggle. Compact K1–K7 to 26 px, retain :: markers and assignment captions. Restore original plot top inset, add 50 px to the graph and editor height, resize browser and move lower controls/sequencer without changing sequencer height. Add temporary Monitor Latch and parallel multi-point audition with per-point overlays, 20 ms fades and level normalization. Combined A/B Morph is not implemented in this update. Schema 19; no migration. Resources excluded. Windows build, host GUI, listening and CPU checks pending.
+
+## v1.23.3 — Global EQ shaping and Kill boundary modulation
+
+- Add saved, automatable and sequencer-assignable SHIFT (-12 to 12 semitones) and AMOUNT (0–100%). Shift the effective frequencies without changing stored points; preserve Kill range width at limits. Scale gain and maximum dynamic range independently of MIX and fixed rejection shapes. Add LOW/HIGH drag targets for all 16 Kill points, live response/monitoring and target cleanup on point deletion. Append 34 targets, retain existing choice IDs and exclusive ownership. Schema 18; no legacy migration. Add compact controls above the graph, reduce plot height by 8 px, preserve other geometry and DSP algorithms. Standalone transform, target ownership, neutral audio and moving Kill/monitor finite-sample checks passed. Windows VST3 build, DAW UI/listening and CPU measurement pending. Resources excluded.
+
 ## v1.23.2 — User guide, visible Kill controls and INIT preset
 
 - Rewrite README as a task-based user guide with navigation, short sections, reference tables and explanatory diagrams. Keep development history in Changelog.md. Keep all seven Kill switches, the Kill M/T LED and INV visible and functional in the preset browser, including live state refresh and momentary release recovery. Generate `Presets/Default/INIT.prismpreset` from current constructor defaults if absent; preserve user files, existing Kill EQ presets, parameter IDs, DSP and schema 17. Windows build and host checks pending. Resources excluded.

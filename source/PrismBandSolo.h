@@ -22,19 +22,15 @@ public:
     }
     void configure(bool enabled,float hz=1000,float q=.70710678f,
                    ChannelMode mode=ChannelMode::stereo,bool mono=false,
-                   bool range=false,float low=200,float high=2000,int slope=1) noexcept
+                   bool range=false,float low=200,float high=2000,int slope=1,float eqSlope=defaultSlope) noexcept
     {
         if (enabled)
         {
             if (range) rangeFilter.configure(true,low,high,slope,ChannelMode::stereo);
             else
             {
-                if (!valid || hz!=lastHz || q!=lastQ)
-                {
-                    coeff=design(rate,hz,0,q,false,FilterType::bandPass).sections[0];
-                    lastHz=hz; lastQ=q; valid=true;
-                }
-                filter.configure(true,coeff);
+                filter.configure(true,hz,0.0f,q,false,FilterType::bandPass,eqSlope);
+                valid=true;
             }
             const double nextRange=range?1.0:0.0;
             if (!running()) { rangeMix=rangeTarget=nextRange; rangeRemaining=0; }
@@ -56,6 +52,7 @@ public:
         if (next!=target) { target=next; remaining=ramp; }
     }
     bool running() const noexcept { return amount!=0 || remaining!=0; }
+    double envelope() const noexcept { return amount; }
     void process(float inputL,float inputR,float& wetL,float& wetR) noexcept
     {
         if (!running()) return;
@@ -93,10 +90,48 @@ private:
     int ramp=882,remaining=0,routeRemaining=0,rangeRemaining=0;
     double rangeMix=0,rangeTarget=0;
     bool valid=false;
-    float lastHz=0,lastQ=0;
-    Coefficients coeff;
-    ModernSection filter;
+    Band filter;
     killBands::MonitorBank rangeFilter;
     std::array<double,4> weights{1,1,0,0},routeTarget{1,1,0,0};
 };
+// Parallel audition of independent bands. Each retains the original 20 ms
+// envelope and routing; normalize summed contributions to leave headroom.
+class MultiBandSolo
+{
+public:
+    void prepare(double rate) noexcept { for(auto& b:bands) b.prepare(rate); count=0; }
+    void reset() noexcept { for(auto& b:bands) b.reset(); count=0; }
+    void beginBlock() noexcept { count=0; }
+    void configure(size_t i,bool enabled,float hz,float q,ChannelMode mode,bool mono,
+                   bool range,float low,float high,int slope,float eqSlope) noexcept
+    {
+        auto& b=bands[i];
+        // Side on mono has no audible output, but preserve the existing
+        // single-solo behaviour (silent audition) rather than leaking dry EQ.
+        b.configure(enabled,hz,q,mode,mono,range,low,high,slope,eqSlope);
+        if(b.running()) active[count++]=&b;
+    }
+    bool running() const noexcept { return count!=0; }
+    void process(float inputL,float inputR,float& wetL,float& wetR) noexcept
+    {
+        // Preserve the existing single-band path, including exact rounding.
+        if(count==1) { active[0]->process(inputL,inputR,wetL,wetR); return; }
+        if(count==0) return;
+        double l=0,r=0,total=0;
+        for(size_t i=0;i<count;++i)
+        {
+            float a=0,b=0;
+            active[i]->process(inputL,inputR,a,b);
+            total+=active[i]->envelope(); l+=a; r+=b;
+        }
+        const double dry=1.0-std::min(1.0,total), norm=std::max(1.0,total);
+        wetL=static_cast<float>(dry*wetL+l/norm);
+        wetR=static_cast<float>(dry*wetR+r/norm);
+    }
+private:
+    std::array<BandSolo,pointCount> bands;
+    std::array<BandSolo*,pointCount> active{};
+    size_t count=0;
+};
+
 }

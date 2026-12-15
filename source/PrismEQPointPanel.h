@@ -10,8 +10,8 @@
 class PrismEQPointPanel final : public juce::Component
 {
 public:
-    static constexpr int panelWidth = 234, tiltWidth = 295, panelHeight = 80, dynamicHeight = 138;
-    int desiredWidth() const noexcept { return tiltVisible ? tiltWidth : panelWidth; }
+    static constexpr int panelWidth = 295, tiltWidth = 356, killWidth = 234, panelHeight = 80, dynamicHeight = 138;
+    int desiredWidth() const noexcept { return killVisible ? killWidth : tiltVisible ? tiltWidth : panelWidth; }
     int desiredHeight() const noexcept { return dynamicsVisible ? dynamicHeight : panelHeight; }
     bool setDynamicVisible(bool visible)
     {
@@ -102,21 +102,30 @@ public:
         channelButton.setClickingTogglesState(false);
         channelButton.onClick=[this] { showChannelMenu(); };
         addAndMakeVisible(channelButton);
-        soloButton.setName("Solo"); soloButton.setTooltip("SOLO | Audition this point's frequency region and channel mode.");
+        soloButton.setName("Solo"); soloButton.setTooltip("SOLO | Audition this point's frequency region and channel mode; Monitoring Mode allows multiple bands.");
         soloButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         soloButton.setClickingTogglesState(false);
         soloButton.onClick=[this, action=std::move(solo)] { if (bound>=0) action(bound); };
         addAndMakeVisible(soloButton);
+        dynamicModeButton.setName("Dynamic EQ mode");
+        dynamicModeButton.setTooltip("DYNAMIC | Cycle OFF, INT (main input) and EXT (external sidechain).");
+        dynamicModeButton.setClickingTogglesState(false);
+        dynamicModeButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        dynamicModeButton.onClick=[this] { cycleDynamicMode(); };
+        addChildComponent(dynamicModeButton);
+        signalPartButton.setName("Signal Part");
+        signalPartButton.setTooltip("SIGNAL PART | Cycle All, Transient (attacks) and Sustain (body); Kill overrides this weighting.");
+        signalPartButton.setClickingTogglesState(false);
+        signalPartButton.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        signalPartButton.onClick=[this] { cycleSignalPart(); };
+        addChildComponent(signalPartButton);
         typeBox.setName("Filter type"); typeBox.setTooltip("TYPE | Select the EQ filter shape.");
-        slopeBox.setName("Slope"); slopeBox.setTooltip("SLOPE | Cut filter slope in dB per octave.");
-        // Alphabetical type display, stable item IDs; slopes stay in numeric order.
+        // Alphabetical type display with stable item IDs. Kill retains its three boundary modes.
         for (int i : {0,6,4,2,8,3,1,5,7}) typeBox.addItem(prismEq::filterNames[static_cast<size_t>(i)], i+1);
-        for (int i=0; i<static_cast<int>(prismEq::slopeDb.size()); ++i)
-            slopeBox.addItem(juce::String(prismEq::slopeDb[static_cast<size_t>(i)]),i+1);
         killSlopeBox.setName("Kill slope"); killSlopeBox.setTooltip("SLOPE | Select the sharpness of the Kill range boundaries.");
         for (int i=0;i<static_cast<int>(prismEq::killBands::slopeNames.size());++i)
             killSlopeBox.addItem(prismEq::killBands::slopeNames[static_cast<size_t>(i)],i+1);
-        for (auto* box : {&typeBox,&slopeBox,&killSlopeBox})
+        for (auto* box : {&typeBox,&killSlopeBox})
         {
             box->getProperties().set("compactClosedCombo", true);
             box->setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -126,7 +135,7 @@ public:
             box->setColour(juce::ComboBox::arrowColourId,juce::Colour(0xffd2b84f));
             addAndMakeVisible(*box);
         }
-        slopeBox.setVisible(false); killSlopeBox.setVisible(false);
+        killSlopeBox.setVisible(false);
         for (size_t i=0;i<killKnobs.size();++i)
         {
             auto& knob=killKnobs[i]; auto& label=killLabels[i];
@@ -142,6 +151,9 @@ public:
             label.setTooltip(killHelp[i]); label.setJustificationType(juce::Justification::centred);
             label.setFont(juce::Font(juce::FontOptions(10.5f,juce::Font::bold)));
             label.setColour(juce::Label::textColourId,juce::Colour(0xff8d949e));
+            label.setInterceptsMouseClicks(true,false);
+            label.parameterIdProvider=[this,i]{return bound<0?juce::String():processor.pointId(bound,killFields[i]);};
+            label.setMouseCursor(juce::MouseCursor::DraggingHandCursor);
             knob.onValueChange=[this,i]{if(killKnobs[i].isShowing() && killKnobs[i].isMouseOverOrDragging()) showHelp(killHelp[i]);};
             addChildComponent(knob); addChildComponent(label);
         }
@@ -154,7 +166,7 @@ public:
         for (auto& attachment : attachments) attachment.reset();
         for (auto& attachment : dynamicAttachments) attachment.reset();
         for (auto& attachment:killAttachments) attachment.reset();
-        typeAttachment.reset(); slopeAttachment.reset(); killSlopeAttachment.reset();
+        typeAttachment.reset(); killSlopeAttachment.reset();
         bound = index; pointColour = colour;
         for (size_t i = 0; i < knobs.size(); ++i)
         {
@@ -168,6 +180,7 @@ public:
                 if (i == 0) return juce::String(value, 1) + " Hz";
                 if (i == 1) return juce::String(value == 0.0 ? 0.0 : value, 2) + " dB";
                 if (i == 3) return juce::String(value==0.0?0.0:value,1)+"%";
+                if (i == 4) return juce::String(value,1)+" dB/oct";
                 return juce::String(value, 2);
             };
             knob.valueFromTextFunction = [](const juce::String& text) { return text.getDoubleValue(); };
@@ -200,10 +213,9 @@ public:
             knob.onSavedStateReset=[this,i,id] { if (const auto saved=processor.getSavedParameterValue(id)) { dynamicKnobs[i].setValue(*saved,juce::sendNotificationSync); return true; } return false; };
         }
         power.getProperties().set("midiLearnId", processor.pointId(index, "Bypass"));
-        const auto typeId = processor.pointId(index,"Type"), slopeId = processor.pointId(index,"Slope");
-        typeBox.getProperties().set("midiLearnId",typeId); slopeBox.getProperties().set("midiLearnId",slopeId);
+        const auto typeId = processor.pointId(index,"Type");
+        typeBox.getProperties().set("midiLearnId",typeId);
         typeAttachment = std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(typeId),typeBox);
-        slopeAttachment = std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(slopeId),slopeBox);
         for (size_t i=0;i<killKnobs.size();++i)
         {
             auto& knob=killKnobs[i]; const auto id=processor.pointId(index,killFields[i]);
@@ -221,6 +233,7 @@ public:
         killSlopeAttachment=std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(killSlopeId),killSlopeBox);
         const auto channelId=processor.pointId(index,"Channel");
         channelButton.getProperties().set("midiLearnId",channelId);
+        signalPartButton.getProperties().set("midiLearnId",processor.pointId(index,"Timing"));
         refreshChannelAndSolo();
         refreshTargets();
         repaint();
@@ -234,11 +247,30 @@ public:
     void refreshTargets()
     {
         if (bound < 0) return;
-        for (int field = 0; field < 4; ++field)
+        for (int field = 0; field < 5; ++field)
         {
-            const int choice = field==3 ? prismfx::sequencer::tiltTargetChoice(bound) : prismfx::sequencer::pointTargetChoice(bound, field);
+            const int choice = field==4 ? prismfx::sequencer::slopeTargetChoice(bound) : field==3 ? prismfx::sequencer::tiltTargetChoice(bound) : prismfx::sequencer::pointTargetChoice(bound, field);
             const int bank = processor.assignedSequencerBank(choice);
             labels[static_cast<size_t>(field)].setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
+            if(field==4)
+            {
+                auto& props=knobs[4].getProperties();
+                if(const auto v=processor.getSequencerAnimatedNormalised(processor.pointId(bound,"Slope")))
+                { if(!props.contains("animatedNormalised") || std::abs(static_cast<float>(props["animatedNormalised"])-*v)>0.0001f) {props.set("animatedNormalised",*v);knobs[4].repaint();} }
+                else if(props.contains("animatedNormalised")){props.remove("animatedNormalised");knobs[4].repaint();}
+            }
+        }
+        for (size_t i=0;i<killLabels.size();++i)
+        {
+            const int bank=processor.assignedSequencerBank(prismfx::sequencer::killBoundaryTargetChoice(bound,static_cast<int>(i)));
+            killLabels[i].setTargetAppearance(bank>=0,processor.sequencerColour(bank>=0?bank:0));
+            auto& props=killKnobs[i].getProperties();
+            if (const auto v=processor.getSequencerAnimatedNormalised(processor.pointId(bound,killFields[i])))
+            {
+                if (!props.contains("animatedNormalised") || std::abs(static_cast<float>(props["animatedNormalised"])-*v)>0.0001f)
+                { props.set("animatedNormalised",*v); killKnobs[i].repaint(); }
+            }
+            else if (props.contains("animatedNormalised")) { props.remove("animatedNormalised"); killKnobs[i].repaint(); }
         }
     }
     void refreshChannelAndSolo()
@@ -246,11 +278,13 @@ public:
         if (bound<0) return;
         auto* p=processor.parameters.getParameter(processor.pointId(bound,"Channel"));
         const int mode=std::clamp(juce::roundToInt(p->convertFrom0to1(p->getValue())),0,4);
-        static constexpr const char* channelCaptions[]={"ST","L","R","M","S"};
+        static constexpr const char* channelCaptions[]={"ST","LT","RT","MD","SD"};
         channelButton.setButtonText(channelCaptions[mode]);
-        soloButton.setToggleState(processor.getSoloPoint()==bound,juce::dontSendNotification);
+        soloButton.setToggleState(processor.isSoloPoint(bound),juce::dontSendNotification);
+        refreshDynamicMode();
+        refreshSignalPart();
     }
-    bool refreshFilterControls(prismEq::FilterType type, int slope, bool killed)
+    bool refreshFilterControls(prismEq::FilterType type, float slope, bool killed)
     {
         const bool showKill=type==prismEq::FilterType::kill;
         const bool showTilt=type==prismEq::FilterType::tilt;
@@ -260,11 +294,14 @@ public:
             closeTextEditors(false);
             tiltVisible=showTilt;killVisible=showKill;
             typeBox.setBounds(74,4,showKill?81:90,18);
-            for(size_t i=0;i<knobs.size();++i) { const bool visible=!showKill && (i<3 || showTilt);knobs[i].setVisible(visible);labels[i].setVisible(visible); }
+            for(size_t i=0;i<knobs.size();++i) { const bool visible=!showKill && (i!=3 || showTilt);knobs[i].setVisible(visible);labels[i].setVisible(visible); }
             for(size_t i=0;i<killKnobs.size();++i){killKnobs[i].setVisible(showKill);killLabels[i].setVisible(showKill);}
         }
-        slopeBox.setVisible(prismEq::usesSlope(type));killSlopeBox.setVisible(showKill);
+        killSlopeBox.setVisible(showKill);
         const bool gain = prismEq::usesGain(type), q = killed || prismEq::usesQ(type,slope);
+        dynamicModeButton.setVisible(gain);
+        signalPartButton.setVisible(!showKill);
+        refreshDynamicMode();
         knobs[1].setEnabled(gain); labels[1].setEnabled(gain);
         knobs[2].setEnabled(q); labels[2].setEnabled(q);
         knobs[3].setEnabled(!killed); labels[3].setEnabled(!killed);
@@ -287,11 +324,12 @@ public:
             if (current == &closeButton) return closeButton.getTooltip();
             if (current == &killButton) return killButton.getTooltip();
             if (current == &typeBox) return typeBox.getTooltip();
-            if (current == &slopeBox) return slopeBox.getTooltip();
             if (current == &killSlopeBox) return killSlopeBox.getTooltip();
             for (size_t i=0;i<killKnobs.size();++i) if (current==&killKnobs[i] || current==&killLabels[i]) return killHelp[i];
             if (current == &channelButton) return channelButton.getTooltip();
             if (current == &soloButton) return soloButton.getTooltip();
+            if (current == &dynamicModeButton) return dynamicModeButton.getTooltip();
+            if (current == &signalPartButton) return signalPartButton.getTooltip();
         }
         return {};
     }
@@ -323,6 +361,10 @@ public:
         clampPosition(e.getEventRelativeTo(getParentComponent()).getPosition() - titleGrab);
     }
     void mouseUp(const juce::MouseEvent&) override { titleDragging = false; }
+    // Child sliders/ComboBoxes handle their own wheel gestures. Consume all
+    // unhandled ones here (DYN, icon buttons, captions and panel background)
+    // instead of forwarding them to the graph underneath.
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override {}
     void resized() override
     {
         constexpr int edge=4, button=18;
@@ -333,14 +375,16 @@ public:
         channelButton.setBounds(edge,panelHeight-edge-button,button,button);
         soloButton.setBounds(desiredWidth()-edge-button,edge+button+edge,button,button);
         typeBox.setBounds(74,4,90,18);
-        slopeBox.setBounds(166,4,44,18);
+        dynamicModeButton.setBounds(166,4,44,18);
+        signalPartButton.setBounds(212,4,59,18);
         killSlopeBox.setBounds(157,4,53,18);
         if(killVisible) typeBox.setBounds(74,4,81,18);
-        // Leave the ordinary popup geometry unchanged; the Kill range uses two centred controls.
+        // Kill keeps its original two centred controls; conventional types add one rotary column.
         for(int i=0;i<2;++i) { const int x=41+76*i;killLabels[static_cast<size_t>(i)].setBounds(x,24,76,13);killKnobs[static_cast<size_t>(i)].setBounds(x,38,76,40); }
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 5; ++i)
         {
-            const int x = 24 + 61 * i;
+            const int column=i==3?4:i==4?3:i;
+            const int x = 24 + 61 * column;
             labels[static_cast<size_t>(i)].setBounds(x, 24, 61, 13);
             knobs[static_cast<size_t>(i)].setBounds(x, 38, 61, 40);
         }
@@ -385,6 +429,63 @@ private:
             safe->refreshChannelAndSolo();
         });
     }
+    // Direct shortcut for the existing Signal Part choice; no separate UI state.
+    void refreshSignalPart()
+    {
+        if (bound<0) return;
+        const auto* p=processor.parameters.getParameter(processor.pointId(bound,"Timing"));
+        const int mode=std::clamp(juce::roundToInt(p->convertFrom0to1(p->getValue())),0,2);
+        static constexpr const char* signalPartCaptions[]={"ALL","TRANSIENT","SUSTAIN"};
+        signalPartButton.setButtonText(signalPartCaptions[mode]);
+        signalPartButton.setToggleState(mode!=0,juce::dontSendNotification);
+    }
+    void cycleSignalPart()
+    {
+        if (bound<0) return;
+        const auto* type=processor.parameters.getParameter(processor.pointId(bound,"Type"));
+        if (static_cast<prismEq::FilterType>(juce::roundToInt(type->convertFrom0to1(type->getValue())))==prismEq::FilterType::kill) return;
+        auto* p=processor.parameters.getParameter(processor.pointId(bound,"Timing"));
+        const int mode=std::clamp(juce::roundToInt(p->convertFrom0to1(p->getValue())),0,2);
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(static_cast<float>((mode+1)%3)));
+        p->endChangeGesture();
+        refreshSignalPart();
+        showHelp(signalPartButton.getTooltip());
+    }
+    // A UI-only three-state selector for the existing two host parameters.
+    void refreshDynamicMode()
+    {
+        if (bound<0) return;
+        const auto* dynamic=processor.parameters.getParameter(processor.pointId(bound,"Dynamic"));
+        const auto* external=processor.parameters.getParameter(processor.pointId(bound,"External"));
+        const bool active=dynamic->getValue()>=0.5f;
+        const bool ext=external->getValue()>=0.5f;
+        dynamicModeButton.setButtonText(!active?"DYN OFF":(ext?"DYN EXT":"DYN INT"));
+        dynamicModeButton.setToggleState(active,juce::dontSendNotification);
+    }
+    void cycleDynamicMode()
+    {
+        if (bound<0) return;
+        const auto* type=processor.parameters.getParameter(processor.pointId(bound,"Type"));
+        if (!prismEq::usesGain(static_cast<prismEq::FilterType>(juce::roundToInt(type->convertFrom0to1(type->getValue()))))) return;
+        auto* dynamic=processor.parameters.getParameter(processor.pointId(bound,"Dynamic"));
+        auto* external=processor.parameters.getParameter(processor.pointId(bound,"External"));
+        const bool active=dynamic->getValue()>=0.5f;
+        const bool ext=external->getValue()>=0.5f;
+        const auto write=[](juce::RangedAudioParameter* parameter,bool value)
+        {
+            const float next=value?1.0f:0.0f;
+            if (parameter->getValue()==next) return;
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost(next);
+            parameter->endChangeGesture();
+        };
+        if (!active) { write(external,false); write(dynamic,true); }
+        else if (!ext) write(external,true);
+        else write(dynamic,false);
+        refreshDynamicMode();
+        showHelp(dynamicModeButton.getTooltip());
+    }
     // The boxed LED deliberately has the same full-button hit area as the icons.
     class PowerToggle final : public juce::ToggleButton
     {
@@ -425,6 +526,12 @@ private:
                 g.setFont(juce::FontOptions(9.0f,juce::Font::bold));
                 g.drawText(getButtonText(),getLocalBounds(),juce::Justification::centred);
             }
+            else if (kind == 5)
+            {
+                if (getToggleState()) g.setColour(prismTheme::ink(*this,juce::Colour(0xffd2b84f)));
+                g.setFont(juce::FontOptions(9.0f,juce::Font::bold));
+                g.drawText(getButtonText(),getLocalBounds(),juce::Justification::centred);
+            }
             else if (kind == 4)
             {
                 if (getToggleState()) g.setColour(prismTheme::ink(*this,juce::Colour(0xffd2b84f)));
@@ -447,10 +554,10 @@ private:
         int kind;
     };
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
-    static constexpr std::array<const char*, 4> fields {{ "Frequency", "Gain", "Q", "Tilt" }};
-    static constexpr std::array<const char*, 4> captions {{ "FREQ", "GAIN", "Q", "TILT" }};
-    static constexpr std::array<const char*, 4> helps {{ "FREQUENCY | Centre frequency of this EQ point.",
-        "GAIN | Boost or cut at the centre frequency.", "Q | Width of the affected frequency region.", "TILT | Move opposing boost and cut regions through one another without changing their gain settings." }};
+    static constexpr std::array<const char*, 5> fields {{ "Frequency", "Gain", "Q", "Tilt", "Slope" }};
+    static constexpr std::array<const char*, 5> captions {{ "FREQ", "GAIN", "Q", "TILT", "SLOPE" }};
+    static constexpr std::array<const char*, 5> helps {{ "FREQUENCY | Centre frequency of this EQ point.",
+        "GAIN | Boost or cut at the centre frequency.", "Q | Width of the affected frequency region.", "TILT | Move opposing boost and cut regions through one another without changing their gain settings.", "SLOPE | Continuously adjust nominal filter order and edge steepness." }};
     static constexpr std::array<const char*,4> dynamicFields {{"Threshold","Range","Attack","Release"}};
     static constexpr std::array<const char*,4> dynamicCaptions {{"THRESH","RANGE","ATTACK","RELEASE"}};
     static constexpr std::array<const char*,4> dynamicHelp {{"THRESHOLD | Detector level in dBFS above which dynamic gain changes.","RANGE | Maximum signed dynamic boost or cut.","ATTACK | Detector response to rising input level.","RELEASE | Detector return as input level falls."}};
@@ -464,18 +571,18 @@ private:
     std::function<void()> closePanel;
     int bound = -1;
     juce::Colour pointColour;
-    std::array<PrismDetentedSlider, 4> knobs;
+    std::array<PrismDetentedSlider, 5> knobs;
     std::array<PrismDetentedSlider,4> dynamicKnobs;
     std::array<juce::Label,4> dynamicLabels;
-    std::array<ParameterDragLabel, 4> labels;
+    std::array<ParameterDragLabel, 5> labels;
     PowerToggle power;
-    IconButton removeButton { 1 }, closeButton { 0 }, killButton { 2 }, channelButton { 3 }, soloButton { 4 };
+    IconButton removeButton { 1 }, closeButton { 0 }, killButton { 2 }, channelButton { 3 }, soloButton { 4 }, dynamicModeButton { 5 }, signalPartButton { 5 };
     std::array<PrismDetentedSlider,2> killKnobs;
-    std::array<juce::Label,2> killLabels;
-    SteppedComboBox typeBox, slopeBox, killSlopeBox;
-    std::unique_ptr<dca::SortedChoiceAttachment> typeAttachment, slopeAttachment, killSlopeAttachment;
+    std::array<ParameterDragLabel,2> killLabels;
+    SteppedComboBox typeBox, killSlopeBox;
+    std::unique_ptr<dca::SortedChoiceAttachment> typeAttachment, killSlopeAttachment;
     // Destroy attachments before their sliders.
-    std::array<std::unique_ptr<SliderAttachment>, 4> attachments;
+    std::array<std::unique_ptr<SliderAttachment>, 5> attachments;
     std::array<std::unique_ptr<SliderAttachment>,4> dynamicAttachments;
     std::array<std::unique_ptr<SliderAttachment>,2> killAttachments;
 };
