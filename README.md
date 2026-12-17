@@ -715,13 +715,15 @@ Prism_Data/
 | --- | --- |
 | `.prismpreset` | Sound and parameter settings, including target assignments |
 | `.prismseq` | Modulation step/gate pattern, without target assignments |
-| `.xml` in Themes | Shareable component colour palette |
+| `.xml` in Themes | Shareable complete theme, including THEME and Hide Bar |
+| `Settings/ActiveTheme.xml` | Last-used global theme, restored across host sessions |
+| `Settings/Theme.xml` | Explicit default theme |
 
 Back up `Prism_Data` with the plugin. If the portable Settings folder cannot be created or written to, the component-theme system uses `%APPDATA%/Dead Channel Audio/Prism_Data/Settings` and its sibling Themes folder as a fallback. This does not change the storage policy for other settings.
 
 #### Preset compatibility
 
-The current development state schema is **21**. Older development presets and host states are incompatible; Prism does not migrate them. When upgrading from a schema earlier than 21, move the older factory `Default/INIT.prismpreset` and `Kill EQ` presets outside `Presets` so the current versions can be generated. Do not discard your custom presets. The current factory folder is **Kill EQ**, not Kill or Kill Points.
+The current state schema is **21**. Prism also accepts verified compatible schema **20** presets and host states, retaining recognised parameter values and filling missing fields (including GT ATT / GT REL) from factory defaults. Earlier or unsupported schemas are rejected rather than guessing their parameter or target meanings. Loading never rewrites existing presets; Save or Save As writes the complete current format. If an incompatible older factory INIT or Kill preset exists, move it outside `Presets` and reload the plugin to generate the current factory file. Do not discard your custom presets. The current factory folder is **Kill EQ**, not Kill or Kill Points.
 
 ### Appearance and zoom
 
@@ -734,10 +736,10 @@ Click the visible logo to open the zoom menu. Choose 75–300% in 25% increments
 | Position | Appearance |
 | --- | --- |
 | 0% | Background artwork |
-| 50% | Centre gradient (charcoal by default) |
-| 100% | Effect-colour gradient (#753632 upper endpoint by default) |
+| 50% | Half-opacity artwork over the selected gradient |
+| 100% | Selected gradient only (#753632 upper endpoint by default) |
 
-The knob blends continuously between these positions. The main and sequencer surrounds share a vertical gradient but remain visually separate. The colour bar and target Depth/Phase accents use the right gradient's top colour, independently of the bar's opacity.
+The knob fades continuously from the background artwork to the selected upper and lower gradient colours. The main and sequencer surrounds share a vertical gradient but remain visually separate. The colour bar stays fully opaque, without an outline, at all THEME positions unless hidden. The bar and target Depth/Phase accents use the Right gradient top colour; hiding the colour bar does not alter the gradient or target accents.
 
 #### Theme Editor
 
@@ -745,21 +747,21 @@ Click the gear to open the floating colour editor, centred over Prism. Drag its 
 
 - Select a component swatch and adjust it with the colour picker.
 - Click the full-width preview to type or paste a six-digit RGB hex code, with or without `#`. Valid values apply immediately; invalid or incomplete entries restore the current colour on Enter or focus loss.
-- Right-click a swatch to Copy or Paste; use Reset colour or Reset all for factory colours.
+- Right-click a swatch to Copy or Paste; use Reset colour for the selected factory colour or Reset all for factory colours, THEME 50% and a visible bar.
 - Load browses `.xml` themes and their subfolders. Save updates the current file after confirmation; Save As chooses a new destination and confirms overwrites.
-- **Set as Default** saves the palette for new plugin instances.
+- Select **Right gradient top / colour bar** to reveal the **Hide Bar** checkbox at the upper right. This hides only the colour bar.
+- **Set as Default** saves the complete default theme. Save and Save As also include THEME position and Hide Bar.
 
 | Theme role | Affects |
 | --- | --- |
-| Centre gradient top / bottom | Background at THEME 50% |
-| Right gradient top / colour bar | Upper background at 100%, colour bar and target dials |
-| Right gradient bottom | Lower background at 100% |
+| Right gradient top / colour bar | Upper gradient, colour bar and target dials |
+| Right gradient bottom | Lower gradient |
 | Effect accent / popup borders | Floating panel borders |
 | Main / sequencer panel backgrounds | Independent inset backgrounds |
 | EQ spectrum IN / OUT | Spectrum traces, fills and legend |
 | Sequencer 1 / 2 / 3 | Individual modulation banks; SEQ 1 also colours Gate steps |
 
-The edited palette stays with the live instance even after its editor closes, but is not part of DAW state or effect presets. Sequencer colours are global palette roles, not preset HSL parameters. There is no separate Gate step colour swatch. The current XML theme format requires all **45 component colours**; older development palettes are rejected. Reapply and save desired colours using the current editor.
+All Prism instances share one active theme. Loading a different theme or editing the current one updates every open instance; new instances and restarted hosts restore the full last-used theme automatically. The **43 component colours**, THEME position and Hide Bar are recalled together. DAW projects and effect presets cannot override the global theme. Named themes are independent and are not automatically overwritten; use Save or Save As to update a named file. Older XML themes use factory values for missing roles, THEME (50%) and Hide Bar (visible) rather than inheriting another theme. Sequencer colours remain global theme roles, not preset HSL parameters. There is no separate Gate step colour swatch.
 
 ## Build
 
@@ -775,10 +777,10 @@ _Projects/
     ├── source/
     └── Resources/
         ├── logo.png
-        └── background.jpg
+        └── background.png
 ```
 
-Visual Studio Community 2026 x64 is also required. Keep your existing Resources folder; source updates exclude it. Use the final Artvera logo artwork and rebuild after replacing artwork. Logo area: 207 × 43 px; optional background: 910 × 520 px. Missing or invalid background artwork falls back to the surround gradient.
+Visual Studio Community 2026 x64 is also required. Keep your existing Resources folder; source updates exclude it. Use the final Artvera logo artwork and rebuild after replacing artwork. Logo area: 207 × 43 px; optional background: 910 × 520 px. Prism prefers background.png and also accepts the original background.jpg when the PNG is absent. Missing or invalid background artwork falls back to the selected surround gradient.
 
 1. **Save your PHI session first.** The build script forcibly closes running `PolyHostInterface.exe` instances. Unsaved changes may be lost. Close any other VST3 host normally before building.
 2. Double-click `- Build.bat` in the Prism project folder.
@@ -799,8 +801,8 @@ Use this checklist after compiling or updating Prism:
 | Sequencers | Target assignment/transfer, independent bank power, matched HOST SYNC timing, Depth/Phase and reset gestures |
 | Gate | Works with all modulation off; correct routing and timing-control dimming |
 | MIDI | Learn, clear, nudge, persistence, host automation and editor-closed operation |
-| Files | Default/INIT creation and loading, preset/sequence save and load, overwrite confirmation, current-format validation |
-| Appearance | Zoom, palette editing and default persistence, copy/paste/reset, Save/Save As/Load, target dial colour, theme endpoints |
+| Files | Default/INIT creation and loading, preset/sequence save and load, overwrite confirmation, compatible schema 20/21 validation |
+| Appearance | Zoom, complete global theme recall across instances and host restarts, Hide Bar, copy/paste/reset, Save/Save As/Load, target colours and artwork fade |
 | Host shutdown | Reopen the editor, test multiple instances, cancel dialogs and close the host normally with theme editor open |
 
 For development history, see [Changelog.md](Changelog.md). For the feature roadmap, see [PROJECT_PLAN.md](PROJECT_PLAN.md).

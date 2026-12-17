@@ -267,7 +267,7 @@ private:
     bool zoomReady = false, zoomMenuOpen = false, closingEditor = false;
     bool presetChooserActive = false;
     int observedEditorWidth = designWidth;
-    double observedThemeValue = 50.0;
+    std::uint64_t observedThemeRevision = 0;
     int stableSettingsTicks = 0;
     bool settingsDirty = false;
     bool restoringLockedMix = false;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Prism VERSION 1.23.16 LANGUAGES C CXX)
+project(Prism VERSION 1.23.19 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -25,20 +25,20 @@ juce_add_plugin(Prism
     PRODUCT_NAME "Prism")
 
 set(ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/logo.png")
-set(BACKGROUND_FILE "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
-if(EXISTS "${BACKGROUND_FILE}")
-    list(APPEND ARTWORK_SOURCES "${BACKGROUND_FILE}")
-    target_compile_definitions(Prism PRIVATE DCA_HAS_BACKGROUND=1)
-else()
-    target_compile_definitions(Prism PRIVATE DCA_HAS_BACKGROUND=0)
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.png")
+    list(APPEND ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.png")
+    target_compile_definitions(Prism PRIVATE DCA_HAS_BACKGROUND_PNG=1)
+elseif(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
+    list(APPEND ARTWORK_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../Resources/background.jpg")
+    target_compile_definitions(Prism PRIVATE DCA_HAS_BACKGROUND_JPG=1)
 endif()
 juce_add_binary_data(PrismResources SOURCES ${ARTWORK_SOURCES})
 
 juce_generate_juce_header(Prism)
 target_sources(Prism PRIVATE
-    PluginProcessor.cpp PluginProcessor.h PrismEQ.h PrismKillBands.h PrismKillRangeEdit.h PrismDynamicEQ.h PrismTransientEQ.h PrismAutoGain.h PrismBandSolo.h PrismEQGraph.h PrismEQPointPanel.h PrismDetentedSlider.h PrismSteppedComboBox.h PrismParameterDragLabel.h PrismPianoKeyboard.h PrismSpectrum.h
+    PluginProcessor.cpp PluginProcessor.h PresetStateCompatibility.h PrismEQ.h PrismKillBands.h PrismKillRangeEdit.h PrismDynamicEQ.h PrismTransientEQ.h PrismAutoGain.h PrismBandSolo.h PrismEQGraph.h PrismEQPointPanel.h PrismDetentedSlider.h PrismSteppedComboBox.h PrismParameterDragLabel.h PrismPianoKeyboard.h PrismSpectrum.h
     PluginEditor.cpp PluginEditor.h MidiLearnIcon.h InterfaceStateLogic.h SharedHeaderLayout.h
-    ThemePalette.h ComponentThemeEditor.h
+    ThemePalette.h SharedThemeStore.h ThemeBackdrop.h ComponentThemeEditor.h
     PrismSequencer.h)
 target_compile_features(Prism PRIVATE cxx_std_17)
 target_compile_definitions(Prism PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)

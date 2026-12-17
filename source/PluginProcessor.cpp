@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "InterfaceStateLogic.h"
+#include "PresetStateCompatibility.h"
 #include <cmath>
 #include <algorithm>
 #include <charconv>
@@ -36,15 +37,13 @@ PrismAudioProcessor::PrismAudioProcessor()
     for (auto& value : sequencerAnimatedNormalised)
         value.store(-1.0f, std::memory_order_relaxed);
     parameters.state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
+    for (int bank = 0; bank < prismfx::sequencer::bankCount; ++bank)
+        parameters.state.setProperty("waveform" + juce::String(bank + 1),
+            static_cast<int>(prismfx::sequencer::Waveform::sine), nullptr);
+    factoryParameterState = parameters.copyState();
     setSavedParameterState(parameters.copyState());
     getSettingsDirectory().createDirectory();
-    themeSettings = getSettingsDirectory();
-    if (themeSettings.createDirectory().failed() || !themeSettings.hasWriteAccess())
-        themeSettings = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("Dead Channel Audio").getChildFile(juce::String(JucePlugin_Name) + "_Data")
-            .getChildFile("Settings");
-    themeSettings.createDirectory();
-    prismTheme::readTheme(themeSettings.getChildFile("Theme.xml"), componentColours);
+    (void) sharedTheme();
     initialiseInterfaceState();
     setSavedParameterState(parameters.copyState());
     getPresetsDirectory().createDirectory();
@@ -62,6 +61,20 @@ PrismAudioProcessor::~PrismAudioProcessor()
     stopTimer();
 }
 
+
+prismTheme::SharedThemeStore& PrismAudioProcessor::sharedTheme()
+{
+    static prismTheme::SharedThemeStore theme([] {
+        auto directory = getSettingsDirectory();
+        if (directory.createDirectory().failed() || !directory.hasWriteAccess())
+            directory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                .getChildFile("Dead Channel Audio").getChildFile(juce::String(JucePlugin_Name) + "_Data")
+                .getChildFile("Settings");
+        directory.createDirectory();
+        return directory;
+    }());
+    return theme;
+}
 
 void PrismAudioProcessor::initialiseInterfaceState()
 {
@@ -458,24 +471,30 @@ juce::File PrismAudioProcessor::getSequencesDirectory()
     return getDataDirectory().getChildFile("Sequences");
 }
 
-void PrismAudioProcessor::installInitPreset()
+// Construct INIT from the immutable factory snapshot, not the current patch.
+void PrismAudioProcessor::installInitPreset() const
 {
-    // Called during construction, before the host can restore or edit parameters.
+    static juce::CriticalSection creationLock;
+    const juce::ScopedLock lock(creationLock);
     const auto folder = getPresetsDirectory().getChildFile("Default");
     if (folder.createDirectory().failed()) return;
-    const auto file = folder.getChildFile("INIT.prismpreset");
-    if (file.exists()) return;
-
-    auto state = parameters.copyState();
-    state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
-    state.removeProperty("currentPresetPath", nullptr);
-    stripInstanceProperties(state);
+    const auto target = folder.getChildFile("INIT.prismpreset");
+    if (target.exists()) return;
+    auto state = factoryParameterState.createCopy();
     if (!validateSequencerTargetState(state)) return;
-    if (const auto xml = state.createXml())
+    if (auto xml = state.createXml())
     {
-        juce::TemporaryFile temp(file);
-        if (temp.getFile().replaceWithText(xml->toString()) && !file.exists())
+        const juce::TemporaryFile temp(target);
+        if (temp.getFile().replaceWithText(xml->toString()) && !target.exists())
+        {
+#if JUCE_WINDOWS
+            // Do not replace an INIT created concurrently by a different host.
+            ::MoveFileW(temp.getFile().getFullPathName().toWideCharPointer(),
+                        target.getFullPathName().toWideCharPointer());
+#else
             temp.overwriteTargetFileWithTemporary();
+#endif
+        }
     }
 }
 
@@ -488,7 +507,7 @@ void PrismAudioProcessor::installKillPresets()
     {
         const auto file=folder.getChildFile(juce::String(count)+"-Band Kill.prismpreset");
         if (file.exists()) continue; // never replace a user's edited preset
-        auto state=parameters.copyState();
+        auto state=factoryParameterState.createCopy();
         state.setProperty("schemaVersion",stateSchemaVersion,nullptr);
         state.removeProperty("currentPresetPath",nullptr);
         stripInstanceProperties(state);
@@ -543,6 +562,10 @@ juce::Result PrismAudioProcessor::savePresetToFile(
         return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.removeProperty("currentPresetPath", nullptr);
+    stripInstanceProperties(state);
+    for (int i = state.getNumChildren(); --i >= 0;)
+        if (state.getChild(i).hasType("MidiLearnMappings"))
+            state.removeChild(i, nullptr);
     const auto xml = state.createXml();
     if (xml == nullptr)
         return juce::Result::fail("The plugin state could not be encoded.");
@@ -556,6 +579,33 @@ juce::Result PrismAudioProcessor::savePresetToFile(
         "currentPresetPath", presetFile.getFullPathName(), nullptr);
     setSavedParameterState(state);
     return juce::Result::ok();
+}
+
+juce::Result PrismAudioProcessor::completeCompatibleState(juce::ValueTree& state, bool hostState)
+{
+    using namespace prismfx::sequencer;
+    // Preserve Prism's two host-instance-only graph/performance properties.
+    // The common completion engine intentionally only carries shared properties.
+    const auto graph = state.getProperty("graphDisplay");
+    const auto killMode = state.getProperty("killToggleMode");
+    const bool hadGraph = state.hasProperty("graphDisplay");
+    const bool hadKillMode = state.hasProperty("killToggleMode");
+    const auto result = dca::presetState::complete(state, factoryParameterState, parameters,
+        stateSchemaVersion, bankCount, targetSlotCount, static_cast<int>(Waveform::sine),
+        [](int schema)
+        {
+            if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
+            // v1.23.11: exact prefix of the current catalogue, before Gate ATT/REL.
+            if (schema == 20) return 143;
+            return -1; // Earlier EQ slope/target semantics are not verified compatible.
+        },
+        isTargetAssignmentId, targetParameterId, juce::Identifier("instanceZoom"), hostState);
+    if (result.wasOk() && hostState)
+    {
+        if (hadGraph) state.setProperty("graphDisplay", graph, nullptr);
+        if (hadKillMode) state.setProperty("killToggleMode", killMode, nullptr);
+    }
+    return result;
 }
 
 juce::Result PrismAudioProcessor::loadPresetFromFile(
@@ -573,10 +623,8 @@ juce::Result PrismAudioProcessor::loadPresetFromFile(
     if (xml == nullptr || ! xml->hasTagName("PrismParameters"))
         return juce::Result::fail("This is not a Prism preset.");
     auto restored = juce::ValueTree::fromXml(*xml);
-    if (static_cast<int>(restored.getProperty("schemaVersion", 0))
-        != stateSchemaVersion)
-        return juce::Result::fail(
-            "This preset does not use the current Prism schema.");
+    if (const auto completed = completeCompatibleState(restored, false); completed.failed())
+        return completed;
 
     if (!validateSequencerTargetState(restored))
         return juce::Result::fail("Invalid sequencer targets: each parameter may be assigned only once.");
@@ -1677,8 +1725,7 @@ void PrismAudioProcessor::setStateInformation(const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName("PrismParameters"))
         return;
     auto state = juce::ValueTree::fromXml(*xml);
-    if (static_cast<int>(state.getProperty("schemaVersion", 0))
-        != stateSchemaVersion)
+    if (completeCompatibleState(state, true).failed())
         return;
     if (!validateSequencerTargetState(state)) return;
     const juce::ScopedLock lock(midiStateLock);

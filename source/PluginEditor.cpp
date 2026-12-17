@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ThemeBackdrop.h"
 #include "MidiLearnIcon.h"
 #include "CompactRadioStyle.h"
 #include "SharedHeaderLayout.h"
@@ -103,7 +104,6 @@ juce::Path makeStarPath(juce::Rectangle<float> bounds)
 
 struct InterfaceSettings
 {
-    double themePercent = 50.0;
     bool sequencerOpen = false;
     bool sequencerAnimate = false;
 };
@@ -135,10 +135,7 @@ InterfaceSettings loadInterfaceSettings()
             continue;
         const auto key = line.substring(0, separator).trim();
         const auto value = line.substring(separator + 1).trim();
-        if (key.equalsIgnoreCase("ThemePercent"))
-            settings.themePercent = juce::jlimit(0.0, 100.0,
-                                                  static_cast<double>(value.getFloatValue()));
-        else if (key.equalsIgnoreCase("SequencerOpen"))
+        if (key.equalsIgnoreCase("SequencerOpen"))
             settings.sequencerOpen = value.getIntValue() != 0;
         else if (key.equalsIgnoreCase("SequencerAnimate"))
             settings.sequencerAnimate = value.getIntValue() != 0;
@@ -3034,7 +3031,19 @@ void PrismAudioProcessorEditor::LookAndFeel::drawComboBoxTextWhenNothingSelected
     {
         const juce::Graphics::ScopedSaveState saved(g);
         g.setOrigin(label.getX(), label.getY());
-        juce::LookAndFeel_V4::drawComboBoxTextWhenNothingSelected(g, box, label);
+        if (sequencerDimmed(box))
+        {
+            // Match the selected-value label's disabled ink and text bounds.
+            // JUCE's native placeholder uses a different shade, so bypass it
+            // only while this USER selector is visually dimmed.
+            g.setColour(sequencerDisabledText(label));
+            g.setFont(label.getFont());
+            g.drawFittedText(box.getTextWhenNothingSelected(),
+                             label.getBorderSize().subtractedFrom(label.getLocalBounds()),
+                             label.getJustificationType(), 1, label.getMinimumHorizontalScale());
+        }
+        else
+            juce::LookAndFeel_V4::drawComboBoxTextWhenNothingSelected(g, box, label);
         return;
     }
     juce::LookAndFeel_V4::drawComboBoxTextWhenNothingSelected(g, box, label);
@@ -3072,7 +3081,9 @@ void PrismAudioProcessorEditor::LookAndFeel::drawRotarySlider(
     const auto radius = PrismDetentedSlider::rotaryRadius(width, height, slider);
     const auto centre = juce::Rectangle<int>(x, y, width, height).toFloat().getCentre();
     const auto angle = startAngle + position * (endAngle - startAngle);
-    const bool enabled = slider.isEnabled();
+    // Gate knobs remain editable in OFF but must use the same disabled
+    // palette as an inactive modulation sequencer, not dimmed active ink.
+    const bool enabled = slider.isEnabled() && ! sequencerDimmed(slider);
     const auto trackColour = enabled ? prismTheme::ink(*this, knobTrackColour) : prismTheme::ink(*this, juce::Colour(0xff25292e));
     const auto bodyColour = enabled ? prismTheme::ink(*this, knobBodyColour) : prismTheme::ink(*this, juce::Colour(0xff202328));
     auto indicatorColour = enabled ? (static_cast<bool>(slider.getProperties().getWithDefault("themeHsl",false))
@@ -3234,7 +3245,14 @@ void PrismAudioProcessorEditor::LookAndFeel::drawToggleButton(
     const bool midiIcon = static_cast<bool>(button.getProperties().getWithDefault("midiLearnIcon", false));
     const bool yellowActive = static_cast<bool>(button.getProperties().getWithDefault("yellowActive", false));
     const bool active = button.getToggleState();
-    const bool enabled = button.isEnabled();
+    // Use the visual state for icon colours without disabling Gate editing.
+    const bool dimmed = sequencerDimmed(button);
+    const bool enabled = button.isEnabled() && ! dimmed;
+    if (dimmed)
+    {
+        shouldDrawButtonAsHighlighted = false;
+        shouldDrawButtonAsDown = false;
+    }
     if (static_cast<bool>(button.getProperties().getWithDefault("compactRadioToggle", false)))
     {
         dca::compactRadio::draw(g, button, shouldDrawButtonAsHighlighted,
@@ -3793,6 +3811,7 @@ void PrismAudioProcessorEditor::setMidiLearnOpen(bool open)
 PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     : AudioProcessorEditor(&p), processor(p)
 {
+    processor.serviceComponentTheme(true);
     const auto storedSettings = loadInterfaceSettings();
     const auto presetsDirectory = PrismAudioProcessor::getPresetsDirectory();
     loadFavouritePresets();
@@ -3844,7 +3863,10 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
                     static_cast<float>(bottom - top) / static_cast<float>(image.getHeight()) };
         }
     }
-#if DCA_HAS_BACKGROUND
+#if defined(DCA_HAS_BACKGROUND_PNG) && DCA_HAS_BACKGROUND_PNG
+    backgroundImage = decodeSoftwareArtwork(
+        BinaryData::background_png, static_cast<size_t>(BinaryData::background_pngSize));
+#elif defined(DCA_HAS_BACKGROUND_JPG) && DCA_HAS_BACKGROUND_JPG
     backgroundImage = decodeSoftwareArtwork(
         BinaryData::background_jpg, static_cast<size_t>(BinaryData::background_jpgSize));
 #endif
@@ -3911,11 +3933,11 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     content.addAndMakeVisible(autoGainReadout);
     themeDial = addDial(
         "", "THEME",
-        "Blend artwork, the panel gradient and effect colour.",
+        "Fade between background artwork and the selected colour gradient.",
         false);
     themeDial->label.setJustificationType(juce::Justification::centred);
     themeDial->slider.setRange(0.0, 100.0, 0.1);
-    themeDial->slider.setValue(storedSettings.themePercent,
+    themeDial->slider.setValue(processor.componentPalette().themePercent.value_or(50.0),
                                juce::dontSendNotification);
     themeDial->slider.setDoubleClickReturnValue(true, 50.0);
     themeDial->slider.onInitReset = [this]
@@ -3927,8 +3949,23 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     themeDial->slider.getProperties().set("afterglowTopBarKnob", true);
     themeDial->slider.onValueChange = [this]
     {
+        auto& theme = processor.componentPalette();
+        const bool pendingExternalRefresh = observedThemeRevision != processor.componentThemeRevision();
+        const auto value = themeDial->slider.getValue();
+        if (theme.themePercent != value)
+        {
+            theme.themePercent = value;
+            processor.componentThemeChanged();
+        }
+        if (pendingExternalRefresh)
+        {
+            refreshComponentTheme();
+            if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
+        }
+        else
+            observedThemeRevision = processor.componentThemeRevision();
         information.setText(
-            "THEME | Blend artwork, the panel gradient and effect colour.",
+            "THEME | Fade from artwork to the selected theme gradient.",
             juce::dontSendNotification);
         repaint();
         if (sequencerPanel != nullptr) sequencerPanel->repaint();
@@ -3936,7 +3973,7 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
 
     componentThemeEditor = std::make_unique<prismTheme::ComponentThemeEditor>(*this,
         processor.componentPalette(), processor.componentThemeFile(), processor.componentThemeSettings(),
-        [this] { refreshComponentTheme(); },
+        [this] { processor.componentThemeChanged(); refreshComponentTheme(); },
         [this](const juce::String& message) { information.setText(message, juce::dontSendNotification); },
         [this](bool visible) { componentThemeButton.setToggleState(visible, juce::dontSendNotification); });
     componentThemeButton.setName("Theme Editor");
@@ -4263,7 +4300,6 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
             juce::roundToInt(static_cast<float>(activeDesignHeight()) * scale));
     zoomReady = true;
     observedEditorWidth = getWidth();
-    observedThemeValue = themeDial->slider.getValue();
     saveInterfaceSettings();
     startTimerHz(30);
 }
@@ -4272,6 +4308,7 @@ PrismAudioProcessorEditor::~PrismAudioProcessorEditor()
 {
     closingEditor = true;
     stopTimer();
+    processor.flushComponentTheme();
     componentThemeEditor.reset();
     juce::PopupMenu::dismissAllActiveMenus();
     presetFileChooser.reset();
@@ -4480,6 +4517,8 @@ bool PrismAudioProcessorEditor::restoreDialFromSavedState(Dial& dial)
 void PrismAudioProcessorEditor::refreshComponentTheme()
 {
     const auto& palette = processor.componentPalette();
+    observedThemeRevision = processor.componentThemeRevision();
+    if (themeDial != nullptr) themeDial->slider.setValue(palette.themePercent.value_or(50.0), juce::dontSendNotification);
     lookAndFeel.setThemePalette(palette);
     zoomLookAndFeel.setThemePalette(palette);
     for (auto& panel : sequencerPanels) if (panel != nullptr) panel->refreshComponentTheme(palette);
@@ -4538,35 +4577,9 @@ juce::Colour PrismAudioProcessorEditor::colourBarColour() const
 void PrismAudioProcessorEditor::paintPanelSurround(
     juce::Graphics& g, juce::Rectangle<float> area, float globalY) const
 {
-    const float theme = themeDial != nullptr
-        ? juce::jlimit(0.0f, 1.0f, static_cast<float>(themeDial->slider.getValue() * 0.01))
-        : 0.5f;
-    const auto& palette = processor.componentPalette();
-    const auto top = prismTheme::colour(palette, prismTheme::surroundTop);
-    const auto bottom = prismTheme::colour(palette, prismTheme::surroundBottom);
-    const auto rightTop = colourBarColour();
-    const auto rightBottom = prismTheme::colour(palette, prismTheme::effectBottom);
-    const float amount = juce::jmax(0.0f, 2.0f * theme - 1.0f);
-    // One fixed vertical gradient across both surrounds, including the midpoint.
-    // Blend the endpoints, not the local panel coordinates; leave the gap untouched.
-    g.setGradientFill(juce::ColourGradient(
-        top.interpolatedWith(rightTop, amount), 0.0f, 52.0f - globalY,
-        bottom.interpolatedWith(rightBottom, amount), 0.0f,
-        static_cast<float>(expandedDesignHeight - 8) - globalY, false));
-    g.fillRoundedRectangle(area, 12.0f);
-    if (theme < 0.5f && backgroundImage.isValid())
-    {
-        juce::Graphics::ScopedSaveState state(g);
-        juce::Path clip;
-        clip.addRoundedRectangle(area, 12.0f);
-        g.reduceClipRegion(clip);
-        g.setOpacity(1.0f - 2.0f * theme);
-        // Fixed expanded-editor mapping, independently clipped in each surround.
-        g.drawImage(backgroundImage, juce::roundToInt(area.getX()),
-                    juce::roundToInt(52.0f - globalY), designWidth - 16,
-                    expandedDesignHeight - 8 - 52,
-                    0, 0, backgroundImage.getWidth(), backgroundImage.getHeight());
-    }
+    const float theme = static_cast<float>(processor.componentPalette().themePercent.value_or(50.0));
+    prismTheme::paintSurround(g,area,globalY,designWidth,expandedDesignHeight,
+                                  backgroundImage,theme,processor.componentPalette());
 }
 
 void PrismAudioProcessorEditor::updateContextSensitiveHelp()
@@ -5731,7 +5744,6 @@ void PrismAudioProcessorEditor::paint(juce::Graphics& g)
     g.addTransform(
         juce::AffineTransform::scale(scale).translated(offsetX, offsetY));
 
-    const auto typeColour = colourBarColour();
     paintPanelSurround(g, { 8.0f, 52.0f,
                            static_cast<float>(designWidth - 16), 316.0f }, 0.0f);
 
@@ -5758,12 +5770,7 @@ void PrismAudioProcessorEditor::paint(juce::Graphics& g)
 
     const juce::Rectangle<float> typeStrip(
         18.0f, 53.0f, static_cast<float>(designWidth - 36), 7.0f);
-    const float stripOpacity = themeDial != nullptr
-        ? juce::jlimit(0.0f, 1.0f,
-                       1.0f - std::abs(static_cast<float>(themeDial->slider.getValue() * 0.02 - 1.0)))
-        : 1.0f;
-    g.setColour(typeColour.withAlpha(stripOpacity));
-    g.fillRoundedRectangle(typeStrip, 3.5f);
+    prismTheme::paintColourBar(g,typeStrip,processor.componentPalette());
 
     if (logoDrawable != nullptr)
         logoDrawable->drawWithin(
@@ -5895,6 +5902,13 @@ void PrismAudioProcessorEditor::resized()
 
 void PrismAudioProcessorEditor::timerCallback()
 {
+    processor.serviceComponentTheme();
+    if (observedThemeRevision != processor.componentThemeRevision())
+    {
+        refreshComponentTheme();
+        if (componentThemeEditor != nullptr) componentThemeEditor->refresh(true);
+    }
+
     autoGainReadout.setVisible(!presetBrowserOpen && autoGainButton.getToggleState());
     if (autoGainReadout.isVisible())
     {
@@ -5950,13 +5964,9 @@ void PrismAudioProcessorEditor::timerCallback()
     }
 
     const int currentWidth = getWidth();
-    const double currentTheme = themeDial != nullptr
-        ? themeDial->slider.getValue() : 50.0;
-    if (currentWidth != observedEditorWidth
-        || std::abs(currentTheme - observedThemeValue) > 0.0001)
+    if (currentWidth != observedEditorWidth)
     {
         observedEditorWidth = currentWidth;
-        observedThemeValue = currentTheme;
         stableSettingsTicks = 0;
         settingsDirty = true;
     }
@@ -5973,12 +5983,9 @@ void PrismAudioProcessorEditor::saveInterfaceSettings() const
     const auto directory = PrismAudioProcessor::getSettingsDirectory();
     if (! directory.isDirectory() && directory.createDirectory().failed())
         return;
-    const double themePercent = themeDial != nullptr
-        ? juce::jlimit(0.0, 100.0, themeDial->slider.getValue()) : 50.0;
     juce::String text;
     text << "; Prism interface settings\r\n"
          << "[GUI]\r\n"
-         << "ThemePercent=" << juce::String(themePercent, 1) << "\r\n"
          << "SequencerOpen=" << (sequencerOpen ? 1 : 0) << "\r\n"
          << "SequencerAnimate="
          << (sequencerPanel != nullptr && sequencerPanel->getAnimate()

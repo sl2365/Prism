@@ -1,3 +1,19 @@
+## v1.23.19 — Template v0.1.81 global complete themes and INIT (2026-12-17)
+
+- Port the exact shared Template v0.1.81 complete global theme store, Theme Editor and backdrop. All Prism instances share all 43 current component colours, THEME position, Hide Bar and named-file association; persist the last-used theme in Settings/ActiveTheme.xml independently of named/default themes and DAW/effect state. Restore it after host restart. Missing older colour/settings fields use Prism factory values; retain #753632 accent and gradient top and both independent spectrum roles.
+- Fade directly from artwork at THEME 0% to the selected top/bottom gradient at 100%; prefer Resources/background.png, fall back to background.jpg. Remove obsolete centre gradient roles. Keep the bar fully opaque and outline-free, with the Template Hide Bar checkbox on the gradient-top role; hide only the bar, not target dials.
+- Keep the already-matching three-bank sequencer, independent Gate (including S-shaped envelopes and dimming), compact dropdown arrows and USER text unchanged. Preserve every parameter ID, target order (145), timing, graph/Kill DSP, panel geometry and product identity.
+- Generate missing Default/INIT.prismpreset from an immutable factory snapshot, including Sine waveform metadata; use the Template no-replace Windows file move. Keep existing INIT and Kill EQ presets intact.
+- Port the shared factory-default completion engine for preset/DAW files; accept schemas 20 and 21 only (v1.23.11 catalogue verified as the exact 143-target prefix). Preserve Prism's host-only graph and Kill M/T settings, MIDI maps, zoom and saved reset state; reject incompatible schemas and malformed known values. No automatic rewrite of loaded named files or state-schema change. Use the user's latest README with targeted updates only. Windows build, live visual/audio and host restart verification pending.
+
+## v1.23.18 — Matching inactive USER caption
+
+- Match the empty USER waveform selector caption to the same disabled text shade and alignment as the selected WAVEFORM value when the sequencer master or edited bank is off. Preserve the original active placeholder, selected filename, geometry, Gate operation, DSP, parameters and state schema (21). Resources excluded; Windows visual verification pending.
+
+## v1.23.17 — Matching Gate OFF control dimming
+
+- Render Gate SHORT, LONG, GT ATT, GT REL and both Gate step-adjust arrows with the same inactive palette and existing opacity as the modulation sequencer. Suppress active hover/press ink while visually dimmed, but keep the Gate controls editable. Restore normal themed colours whenever Gate is active. No layout, MIDI, audio/DSP, parameter or state schema (21) changes. Resources excluded; Windows visual verification pending.
+
 ## v1.23.16 — S-shaped Gate envelopes
 
 - Replace the single-pole Gate gain with two cascaded smoothing stages, retaining the 1–100 ms range and 2 ms defaults. Preserve intermediate envelope state when a pulse is interrupted. Release outgoing INPUT/EFFECT/OUTPUT routes to unity smoothly on Gate OFF or route changes; no hard gain reset. Preserve Gate clock, step durations, controls, parameter IDs and preset schema (21). The changed shape has longer settling; audio differs during Gate edges. No additional latency or allocation. Resources excluded; Windows compilation and host listening pending.

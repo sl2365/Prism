@@ -8,7 +8,7 @@
 #include "PrismBandSolo.h"
 #include "PrismAutoGain.h"
 #include "PrismSpectrum.h"
-#include "ThemePalette.h"
+#include "SharedThemeStore.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -50,10 +50,14 @@ public:
     int getInstanceZoom() const noexcept { return instanceZoom.load(); }
     void setInstanceZoom(int value) noexcept { instanceZoom.store(juce::jlimit(75, 300, value)); }
     void saveDefaultZoom() const;
-    // Message-thread-only component palette, never serialized with host/preset state.
-    prismTheme::Palette& componentPalette() noexcept { return componentColours; }
-    juce::File& componentThemeFile() noexcept { return associatedThemeFile; }
-    const juce::File& componentThemeSettings() const noexcept { return themeSettings; }
+    // Global live theme, shared by every editor, independent of host/preset state.
+    prismTheme::Palette& componentPalette() noexcept { return sharedTheme().palette; }
+    juce::File& componentThemeFile() noexcept { return sharedTheme().association; }
+    const juce::File& componentThemeSettings() const noexcept { return sharedTheme().settings; }
+    void componentThemeChanged() { sharedTheme().changed(); }
+    void flushComponentTheme() { sharedTheme().flush(); }
+    void serviceComponentTheme(bool forcePoll=false) { sharedTheme().service(forcePoll); }
+    std::uint64_t componentThemeRevision() const noexcept { return sharedTheme().revision(); }
     bool isMidiLearnTarget(const juce::String& id) const;
     void nudgeSequencerPattern(bool gates, int displacement, int bank = 0);
     static juce::Array<juce::File> listUserSequences();
@@ -95,7 +99,7 @@ public:
     void randomiseSequencerTargets(int bank);
     void removeSequencerTarget(int bank, int slot);
     juce::Colour sequencerColour(int bank) const noexcept
-    { return prismTheme::colour(componentColours, prismTheme::sequencerRole(bank)); }
+    { return prismTheme::colour(sharedTheme().palette, prismTheme::sequencerRole(bank)); }
     std::optional<float> getSequencerAnimatedNormalised(
         const juce::String& parameterId) const noexcept;
 
@@ -136,8 +140,7 @@ public:
     void setNoteSnapEnabled(bool enabled) noexcept { noteSnap.store(enabled, std::memory_order_relaxed); }
 
 private:
-    prismTheme::Palette componentColours = prismTheme::factoryPalette();
-    juce::File associatedThemeFile, themeSettings;
+    static prismTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> instanceZoom { 100 };
     void initialiseInterfaceState();
     void stripInstanceProperties(juce::ValueTree&);
@@ -263,7 +266,7 @@ private:
     std::atomic<bool> heldKillInvert {false};
     std::array<prismEq::killBands::Bank,prismEq::pointCount> rangeKills;
     prismEq::killBands::Mute rangeMute;
-    void installInitPreset();
+    void installInitPreset() const;
     void installKillPresets();
     prismEq::MultiBandSolo bandSolo;
     prismEq::AutoGain autoGain;
@@ -272,6 +275,8 @@ private:
 
     mutable juce::CriticalSection savedParameterStateLock;
     juce::ValueTree savedParameterState;
+    juce::ValueTree factoryParameterState; // Immutable after construction.
+    juce::Result completeCompatibleState(juce::ValueTree&, bool hostState);
     std::atomic<bool> pendingProcessingReset { false };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PrismAudioProcessor)
