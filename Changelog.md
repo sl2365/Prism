@@ -1,3 +1,15 @@
+## v1.23.21 — EQ display expansion recall (2026-12-26)
+
+- Retain the graph expansion preference and temporary sequencer visibility in each live processor, rather than only in its editor, so closing/reopening the editor when changing PHI tabs does not reset the view. Save both flags with the existing GUI preferences in Settings.ini for a fresh instance or host restart. Missing flags default to the normal unexpanded graph.
+- Keep the expansion button lit when expanded mode is preferred. Opening SEQ temporarily shows the normal-height graph and sequencer; hiding SEQ restores the 524 px graph without losing the preference. Turning expansion off restores normal layout and retains the currently remembered sequencer visibility.
+- Preserve toolbar and layout dimensions, DSP, parameters, theme and MIDI/host/preset state formats. Windows/PHI visual verification pending.
+
+## v1.23.20 — Expandable EQ display (2026-12-26)
+
+- Add a 26 × 26 px Expand EQ Display toggle immediately to the right of Monitoring Mode, with the matching themed frame and a vertical-resize icon. Shift the existing Kill mode, K1–K7, INV, Move All and Monitoring Mode group left by 31 design px, preserving all widths and inter-control spacing; logo and shared preset/header controls stay fixed.
+- Normal mode retains the original 818 × 270 px EQ graph. Expanded mode keeps its top-left position and width and adds 254 design px of height (818 × 524), using the entire sequencer allocation at the existing full editor height even when the sequencer was previously hidden. Move the footer down by the same amount, extend the main surround, sidebar and preset browser lists coherently, and preserve GUI zoom and graph point/popup geometry.
+- Hide all sequencer panels visually without changing their enablement, modulation or Gate processing; restore the previous panel visibility on collapse. Clicking SEQ while expanded returns to the normal graph with the sequencer visible. The expansion is editor-only and starts off; the normal sequencer visibility preference is still saved. Preserve DSP, parameters, MIDI mapping and state schema 21. Windows/host visual verification pending.
+
 ## v1.23.19 — Template v0.1.81 global complete themes and INIT (2026-12-17)
 
 - Port the exact shared Template v0.1.81 complete global theme store, Theme Editor and backdrop. All Prism instances share all 43 current component colours, THEME position, Hide Bar and named-file association; persist the last-used theme in Settings/ActiveTheme.xml independently of named/default themes and DAW/effect state. Restore it after host restart. Missing older colour/settings fields use Prism factory values; retain #753632 accent and gradient top and both independent spectrum roles.

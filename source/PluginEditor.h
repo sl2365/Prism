@@ -4,6 +4,7 @@
 
 #include "PluginProcessor.h"
 #include "PrismEQGraph.h"
+#include "PrismDisplayLayout.h"
 #include "PrismDetentedSlider.h"
 #include "CompactRadioStyle.h"
 #include "ComponentThemeEditor.h"
@@ -204,12 +205,9 @@ private:
     juce::Label information;
 
     static constexpr int designWidth = 926;
-    static constexpr int collapsedDesignHeight = 376;
-    static constexpr int expandedDesignHeight = 630;
-    int activeDesignHeight() const noexcept
-    {
-        return sequencerOpen ? expandedDesignHeight : collapsedDesignHeight;
-    }
+    static constexpr int collapsedDesignHeight = prismUi::DisplayLayout::collapsedHeight;
+    static constexpr int expandedDesignHeight = prismUi::DisplayLayout::expandedHeight;
+    int activeDesignHeight() const noexcept { return displayLayout.editorHeight(); }
 
     Dial* addDial(const char*, const char*, const char*,
                   bool attachToParameter = true);
@@ -227,6 +225,8 @@ private:
     void refreshPresetList();
     void updatePresetNavigationDisplay();
     void setSequencerOpen(bool);
+    void setGraphExpanded(bool);
+    void refreshDisplayLayout();
     void showZoomMenu();
     void setZoomPercent(int);
     void updateZoomLimits();
@@ -274,7 +274,7 @@ private:
     double lockedMixValue = 100.0;
     bool presetBrowserOpen = false;
     bool favouritesViewSelected = false;
-    bool sequencerOpen = false;
+    prismUi::DisplayLayout displayLayout;
     bool previousPresetKeyDown = false;
     bool nextPresetKeyDown = false;
     int selectedPresetBrowserColumn = 0;

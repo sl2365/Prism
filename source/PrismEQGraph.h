@@ -9,7 +9,8 @@
 class PrismEQGraph final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    PrismEQGraph(PrismAudioProcessor& p, std::function<void(const juce::String&)> help)
+    PrismEQGraph(PrismAudioProcessor& p, std::function<void(const juce::String&)> help,
+                 std::function<void(bool)> expandDisplay)
         : processor(p), showHelp(std::move(help)),
           pointPanel(p, showHelp, [this](int i) { togglePoint(i); }, [this](int i) { deletePoint(i); }, [this] { dismissPointControls(); }, [this](int i, juce::Component& anchor) { pointKillMenu(i,anchor); }, [this](int i) { toggleSolo(i); })
     {
@@ -68,6 +69,11 @@ public:
         };
         setupToolbar(moveAll,"Move all points","MOVE ALL | When lit, drag any point to move all created points together; only gain-capable points move vertically.");
         setupToolbar(monitorLatch,"Monitoring Mode","MONITOR MODE | Off: middle-click bypass. On: middle-click or use headphones to toggle band auditions; turn off to clear all.");
+        setupToolbar(expandGraph,"Expand EQ Display","EXPAND EQ DISPLAY | Keep the full-height EQ when SEQ is hidden; SEQ temporarily shows the normal graph. Turn off to restore normal layout.");
+        expandGraph.onClick=[this, expandDisplay=std::move(expandDisplay)]{
+            if (expandDisplay) expandDisplay(expandGraph.getToggleState());
+            showHelp(expandGraph.getTooltip());
+        };
         moveAll.onClick=[this]{ showHelp(moveAll.getTooltip()); };
         monitorLatch.onClick=[this]{ if (!monitorLatch.getToggleState()) processor.setSoloPoint(-1); refresh(); showHelp(monitorLatch.getTooltip()); };
         invertEnabled = p.parameters.getParameter("killInvertEnabled");
@@ -236,6 +242,7 @@ public:
         if (component == &killMode) return killMode.getTooltip();
         if (component == &moveAll) return moveAll.getTooltip();
         if (component == &monitorLatch) return monitorLatch.getTooltip();
+        if (component == &expandGraph) return expandGraph.getTooltip();
         if (component == &invertMode) return invertMode.getTooltip();
         if (component == &invertButton || component == &invertDrag) return invertButton.getTooltip();
         for (auto& k : kills)
@@ -246,6 +253,10 @@ public:
     // parented to the editor content alongside (not inside) the graph.
     juce::Component& killHeaderComponent() noexcept { return killHeader; }
     juce::Component& amountPanelComponent() noexcept { return amountPanel; }
+    void setGraphExpanded(bool expanded)
+    {
+        expandGraph.setToggleState(expanded,juce::dontSendNotification);
+    }
     void layoutAmountPanel()
     {
         amountPanel.setBounds(842,261,66,68);
@@ -255,7 +266,7 @@ public:
     bool isGraphToolbarComponent(const juce::Component* component) const noexcept
     {
         for (auto* c=component;c!=nullptr && c!=&killHeader;c=c->getParentComponent())
-            if(c==&moveAll || c==&monitorLatch || c==&globalSliders[0] || c==&globalLabels[0]) return true;
+            if(c==&moveAll || c==&monitorLatch || c==&expandGraph || c==&globalSliders[0] || c==&globalLabels[0]) return true;
         return false;
     }
     void layoutKillHeader()
@@ -263,15 +274,16 @@ public:
         constexpr int pitch=31, buttonWidth=26, height=26, y=11;
         constexpr int modeSpace=21, invertWidth=46, gap=5;
         constexpr int killWidth=modeSpace+pitch*(prismEq::killCount-1)+buttonWidth;
-        constexpr int invX=killWidth+gap, moveX=invX+invertWidth+gap, monitorX=moveX+26+gap;
-        constexpr int total=monitorX+26;
+        constexpr int invX=killWidth+gap, moveX=invX+invertWidth+gap, monitorX=moveX+buttonWidth+gap;
+        constexpr int expandX=monitorX+buttonWidth+gap, total=expandX+buttonWidth;
         killHeader.setBounds(622-total,2,total,46);
         killMode.setBounds(0,y,16,height);
         moveAll.setBounds(moveX,y,26,height);
         invertButton.setBounds(invX,y,invertWidth,height);
         invertMode.setBounds(2,3,16,20);
         invertDrag.setBounds(25,15,12,10);
-        monitorLatch.setBounds(monitorX,y,26,height);
+        monitorLatch.setBounds(monitorX,y,buttonWidth,height);
+        expandGraph.setBounds(expandX,y,buttonWidth,height);
         for (int i=0;i<prismEq::killCount;++i)
         {
             auto& k=kills[static_cast<size_t>(i)];
@@ -705,18 +717,32 @@ private:
     class ToolbarToggle final : public juce::ToggleButton
     {
     public:
-        explicit ToolbarToggle(bool headphonesIcon) : headphones(headphonesIcon) {}
+        enum class Icon { move, headphones, expand };
+        explicit ToolbarToggle(Icon iconToUse) : icon(iconToUse) {}
         void paintButton(juce::Graphics& g,bool hovered,bool down) override
         {
             getLookAndFeel().drawToggleButton(g,*this,hovered,down);
             const auto c=getLocalBounds().toFloat().getCentre();
             g.setColour(prismTheme::ink(*this,getToggleState()?juce::Colour(0xffd2b84f):juce::Colour(0xffb5bac0)));
             juce::Path path;
-            if (headphones)
+            if (icon == Icon::headphones)
             {
                 path.startNewSubPath(c.x-6,c.y+1); path.cubicTo(c.x-6,c.y-8,c.x+6,c.y-8,c.x+6,c.y+1);
                 g.strokePath(path,juce::PathStrokeType(1.4f));
                 g.fillRoundedRectangle(c.x-7,c.y,4,6,1); g.fillRoundedRectangle(c.x+3,c.y,4,6,1);
+            }
+            else if (icon == Icon::expand)
+            {
+                // Vertical resize, bounded at both ends; same frame and ink as Monitor Mode.
+                g.drawLine(c.x-6,c.y-8,c.x+6,c.y-8,1.3f);
+                g.drawLine(c.x-6,c.y+8,c.x+6,c.y+8,1.3f);
+                g.drawLine(c.x,c.y-5,c.x,c.y+5,1.3f);
+                for (int d : {-1,1})
+                {
+                    const float sign=static_cast<float>(d);
+                    g.drawLine(c.x,c.y+5*sign,c.x-3,c.y+2*sign,1.3f);
+                    g.drawLine(c.x,c.y+5*sign,c.x+3,c.y+2*sign,1.3f);
+                }
             }
             else
             {
@@ -732,12 +758,13 @@ private:
             }
         }
     private:
-        bool headphones;
+        Icon icon;
     };
     struct KillSlot { Param* assignment = nullptr; Param* enabled = nullptr; KillButton button; ParameterDragLabel drag; };
     juce::Component killHeader, amountPanel;
     PerformanceModeButton killMode;
-    ToolbarToggle moveAll{false}, monitorLatch{true};
+    ToolbarToggle moveAll{ToolbarToggle::Icon::move}, monitorLatch{ToolbarToggle::Icon::headphones},
+                  expandGraph{ToolbarToggle::Icon::expand};
     KillButton invertButton;
     PerformanceModeButton invertMode;
     ParameterDragLabel invertDrag;

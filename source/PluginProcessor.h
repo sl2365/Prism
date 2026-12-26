@@ -9,6 +9,7 @@
 #include "PrismAutoGain.h"
 #include "PrismSpectrum.h"
 #include "SharedThemeStore.h"
+#include "PrismDisplayLayout.h"
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -50,6 +51,15 @@ public:
     int getInstanceZoom() const noexcept { return instanceZoom.load(); }
     void setInstanceZoom(int value) noexcept { instanceZoom.store(juce::jlimit(75, 300, value)); }
     void saveDefaultZoom() const;
+    // Message-thread-only presentation state, surviving editor recreation.
+    prismUi::DisplayLayout restoreEditorDisplayLayout(prismUi::DisplayLayout defaults) noexcept
+    {
+        return editorDisplayMemory.restore(defaults);
+    }
+    void rememberEditorDisplayLayout(prismUi::DisplayLayout current) noexcept
+    {
+        editorDisplayMemory.remember(current);
+    }
     // Global live theme, shared by every editor, independent of host/preset state.
     prismTheme::Palette& componentPalette() noexcept { return sharedTheme().palette; }
     juce::File& componentThemeFile() noexcept { return sharedTheme().association; }
@@ -142,6 +152,7 @@ public:
 private:
     static prismTheme::SharedThemeStore& sharedTheme();
     std::atomic<int> instanceZoom { 100 };
+    prismUi::DisplayLayoutMemory editorDisplayMemory;
     void initialiseInterfaceState();
     void stripInstanceProperties(juce::ValueTree&);
     void dispatchMidiValue(const juce::String&, int);

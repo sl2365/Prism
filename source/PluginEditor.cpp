@@ -104,7 +104,7 @@ juce::Path makeStarPath(juce::Rectangle<float> bounds)
 
 struct InterfaceSettings
 {
-    bool sequencerOpen = false;
+    prismUi::DisplayLayout displayLayout;
     bool sequencerAnimate = false;
 };
 
@@ -136,10 +136,15 @@ InterfaceSettings loadInterfaceSettings()
         const auto key = line.substring(0, separator).trim();
         const auto value = line.substring(separator + 1).trim();
         if (key.equalsIgnoreCase("SequencerOpen"))
-            settings.sequencerOpen = value.getIntValue() != 0;
+            settings.displayLayout.sequencerOpen = value.getIntValue() != 0;
+        else if (key.equalsIgnoreCase("GraphExpanded"))
+            settings.displayLayout.expansionPreferred = value.getIntValue() != 0;
+        else if (key.equalsIgnoreCase("GraphSequencerPreview"))
+            settings.displayLayout.sequencerPreview = value.getIntValue() != 0;
         else if (key.equalsIgnoreCase("SequencerAnimate"))
             settings.sequencerAnimate = value.getIntValue() != 0;
     }
+    settings.displayLayout.normalise();
     return settings;
 }
 
@@ -3682,7 +3687,7 @@ public:
             }
         };
         scan(scan, editor.content);
-        if (editor.sequencerOpen && editor.sequencerPanel != nullptr) editor.sequencerPanel->visitMidiTargetDials(add);
+        if (editor.displayLayout.sequencerVisible() && editor.sequencerPanel != nullptr) editor.sequencerPanel->visitMidiTargetDials(add);
         if (next != targets)
         {
             targets = std::move(next);
@@ -3813,6 +3818,7 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
 {
     processor.serviceComponentTheme(true);
     const auto storedSettings = loadInterfaceSettings();
+    displayLayout = processor.restoreEditorDisplayLayout(storedSettings.displayLayout);
     const auto presetsDirectory = PrismAudioProcessor::getPresetsDirectory();
     loadFavouritePresets();
     const auto storedPresetFile = processor.getCurrentPresetFile();
@@ -3894,7 +3900,9 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     content.addAndMakeVisible(versionLabel);
 
     eqGraph = std::make_unique<PrismEQGraph>(processor, [this](const juce::String& help)
-    { information.setText(help, juce::dontSendNotification); });
+    { information.setText(help, juce::dontSendNotification); },
+    [this](bool expanded) { setGraphExpanded(expanded); });
+    eqGraph->setGraphExpanded(displayLayout.expansionPreferred);
     content.addAndMakeVisible(*eqGraph);
     content.addAndMakeVisible(eqGraph->killHeaderComponent());
     content.addAndMakeVisible(eqGraph->amountPanelComponent());
@@ -4243,7 +4251,7 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
             if (sequencerPanel == sequencerPanels[static_cast<size_t>(choice)].get()) return;
             if (sequencerPanel != nullptr) sequencerPanel->setVisible(false);
             sequencerPanel = sequencerPanels[static_cast<size_t>(choice)].get();
-            sequencerPanel->setVisible(sequencerOpen);
+            sequencerPanel->setVisible(displayLayout.sequencerVisible());
             sequencerPanel->timerTick();
             updateSequencerTargetHighlights();
             updateAnimatedParameterDisplays();
@@ -4257,12 +4265,11 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
         };
     }
     sequencerPanel = sequencerPanels[0].get();
-    sequencerOpen = storedSettings.sequencerOpen;
-    sequencerPanel->setVisible(sequencerOpen);
+    sequencerPanel->setVisible(displayLayout.sequencerVisible());
 
     sequencerButton.setClickingTogglesState(true);
     sequencerButton.setName("Sequencer");
-    sequencerButton.setToggleState(sequencerOpen,
+    sequencerButton.setToggleState(displayLayout.sequencerVisible(),
                                    juce::dontSendNotification);
     sequencerButton.getProperties().set("standardTextButton", true);
     sequencerButton.getProperties().set("yellowActive", true);
@@ -4704,16 +4711,30 @@ void PrismAudioProcessorEditor::showZoomMenu()
 
 void PrismAudioProcessorEditor::setSequencerOpen(bool shouldOpen)
 {
-    if (sequencerOpen == shouldOpen)
-        return;
+    if (displayLayout.setSequencerOpen(shouldOpen))
+        refreshDisplayLayout();
+}
 
+void PrismAudioProcessorEditor::setGraphExpanded(bool expanded)
+{
+    if (displayLayout.setGraphExpanded(expanded))
+        refreshDisplayLayout();
+}
+
+void PrismAudioProcessorEditor::refreshDisplayLayout()
+{
+    // Save before any host resize or editor-lifecycle callback.
+    processor.rememberEditorDisplayLayout(displayLayout);
     const float scale = juce::jlimit(
         0.75f, 3.0f,
         static_cast<float>(getWidth()) / static_cast<float>(designWidth));
-    sequencerOpen = shouldOpen;
-    sequencerButton.setToggleState(shouldOpen, juce::dontSendNotification);
-    if (sequencerPanel != nullptr)
-        sequencerPanel->setVisible(shouldOpen);
+    const bool showSequencer = displayLayout.sequencerVisible();
+    sequencerButton.setToggleState(showSequencer, juce::dontSendNotification);
+    if (eqGraph != nullptr)
+        eqGraph->setGraphExpanded(displayLayout.expansionPreferred);
+    for (auto& panel : sequencerPanels)
+        if (panel != nullptr)
+            panel->setVisible(showSequencer && panel.get() == sequencerPanel);
     updateZoomLimits();
     setSize(juce::roundToInt(static_cast<float>(designWidth) * scale),
             juce::roundToInt(static_cast<float>(activeDesignHeight()) * scale));
@@ -5744,8 +5765,9 @@ void PrismAudioProcessorEditor::paint(juce::Graphics& g)
     g.addTransform(
         juce::AffineTransform::scale(scale).translated(offsetX, offsetY));
 
+    const auto extraHeight = static_cast<float>(displayLayout.graphExtraHeight());
     paintPanelSurround(g, { 8.0f, 52.0f,
-                           static_cast<float>(designWidth - 16), 316.0f }, 0.0f);
+                           static_cast<float>(designWidth - 16), 316.0f + extraHeight }, 0.0f);
 
     const auto drawControlPanel = [this, &g](float x, float y,
                                        float width, float height)
@@ -5758,14 +5780,15 @@ void PrismAudioProcessorEditor::paint(juce::Graphics& g)
 
     if (presetBrowserOpen)
     {
-        drawControlPanel(18.0f, 62.0f, 890.0f, 296.0f);
+        drawControlPanel(18.0f, 62.0f, 890.0f, 296.0f + extraHeight);
         g.setColour(prismTheme::ink(*this, knobTrackColour));
-        g.drawLine(288.0f, 70.0f, 288.0f, 350.0f, 1.0f);
+        g.drawLine(288.0f, 70.0f, 288.0f, 350.0f + extraHeight, 1.0f);
     }
     else
     {
-        drawControlPanel(18.0f, 62.0f, 818.0f, 270.0f);
-        drawControlPanel(842.0f, 62.0f, 66.0f, 270.0f);
+        const auto graphHeight = static_cast<float>(displayLayout.graphHeight());
+        drawControlPanel(18.0f, 62.0f, 818.0f, graphHeight);
+        drawControlPanel(842.0f, 62.0f, 66.0f, graphHeight);
     }
 
     const juce::Rectangle<float> typeStrip(
@@ -5820,9 +5843,10 @@ void PrismAudioProcessorEditor::resized()
         dial->slider.setBounds(knobX, labelY + 13, knobWidth, 57);
     };
 
+    const int extraHeight = displayLayout.graphExtraHeight();
     if (eqGraph != nullptr)
     {
-        eqGraph->setBounds(18, 62, 818, 270);
+        eqGraph->setBounds(18, 62, 818, displayLayout.graphHeight());
         eqGraph->layoutKillHeader();
         eqGraph->layoutAmountPanel();
     }
@@ -5863,17 +5887,17 @@ void PrismAudioProcessorEditor::resized()
 
     presetFolderLabel.setBounds(28, 66, 252, 14);
     presetListLabel.setBounds(298, 66, 544, 14);
-    presetFolderTree.setBounds(26, 82, 256, 268);
-    presetList.setBounds(296, 82, 548, 268);
+    presetFolderTree.setBounds(26, 82, 256, 268 + extraHeight);
+    presetList.setBounds(296, 82, 548, 268 + extraHeight);
     presetSaveButton.setBounds(870, 85, 26, 26);
     presetSaveAsButton.setBounds(870, 130, 26, 26);
     presetOpenFolderButton.setBounds(870, 175, 26, 26);
 
-    information.setBounds(25, 336, 676, 28);
-    midiLearnButton.setBounds(790, 336, 26, 26);
-    randomButton.setBounds(826, 336, 26, 26);
+    information.setBounds(25, 336 + extraHeight, 676, 28);
+    midiLearnButton.setBounds(790, 336 + extraHeight, 26, 26);
+    randomButton.setBounds(826, 336 + extraHeight, 26, 26);
     sequencerButton.setBounds(presetBrowserOpen ? 855 : 862,
-                              presetBrowserOpen ? 320 : 336,
+                              (presetBrowserOpen ? 320 : 336) + extraHeight,
                               46, 26);
     sequencerPowerButton.setBounds(2, 3, 16, 20);
     for (auto& panel : sequencerPanels)
@@ -5934,7 +5958,7 @@ void PrismAudioProcessorEditor::timerCallback()
     nextPresetKeyDown = rightKeyDown;
 
     updateSequencerTargetHighlights();
-    if (sequencerOpen && sequencerPanel != nullptr)
+    if (displayLayout.sequencerVisible() && sequencerPanel != nullptr)
         sequencerPanel->timerTick();
     updateAnimatedParameterDisplays();
     if (eqGraph != nullptr)
@@ -5980,13 +6004,18 @@ void PrismAudioProcessorEditor::timerCallback()
 
 void PrismAudioProcessorEditor::saveInterfaceSettings() const
 {
+    // Keep this instance's presentation even when the portable folder is
+    // read-only, and use the last written GUI settings for fresh instances.
+    processor.rememberEditorDisplayLayout(displayLayout);
     const auto directory = PrismAudioProcessor::getSettingsDirectory();
     if (! directory.isDirectory() && directory.createDirectory().failed())
         return;
     juce::String text;
     text << "; Prism interface settings\r\n"
          << "[GUI]\r\n"
-         << "SequencerOpen=" << (sequencerOpen ? 1 : 0) << "\r\n"
+         << "SequencerOpen=" << (displayLayout.sequencerOpen ? 1 : 0) << "\r\n"
+         << "GraphExpanded=" << (displayLayout.expansionPreferred ? 1 : 0) << "\r\n"
+         << "GraphSequencerPreview=" << (displayLayout.sequencerPreview ? 1 : 0) << "\r\n"
          << "SequencerAnimate="
          << (sequencerPanel != nullptr && sequencerPanel->getAnimate()
                  ? 1 : 0)
