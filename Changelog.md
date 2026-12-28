@@ -1,3 +1,21 @@
+## v1.23.24 — Piano-key spectrum analyser (2026-12-28)
+
+- Add Keys as the second FFT SIZE rotary position, directly between Auto and 512. Use a high-resolution, sample-rate-scaled Hann FFT (65536 / 131072 / 262144 samples) and group interpolated spectrum peaks into nearest equal-tempered notes (A4 = 440 Hz) using the existing piano keyboard mapping. Show separate themed IN/OUT note bars with hover note name, frequency and available levels. Preserve AVG TIME, ANTI-ALIAS, keyboard and trace visibility options, and all original numeric sizes.
+- Limit note-mode FFT refresh to approximately 6 Hz to control GUI cost; its longer analysis window trades response speed for bass-note resolution. It shows spectral peaks (including harmonics), not MIDI or chord recognition. Retain existing host state format (including the Keys selection), preset compatibility and audio DSP. Tested at 44.1, 48, 96 and 192 kHz; Windows/PHI display verification pending.
+
+## v1.23.23 — Expanded analyser control spacing (2026-12-28)
+
+- Replace FFT SIZE dropdown with a matching rotary control using eight discrete positions, displaying Auto or the actual FFT sample count; support drag, scroll, exact typed values and reset to Auto.
+- Space FFT SIZE and AVG TIME on the existing 87 px sidebar rotary pitch below AMOUNT and give ANTI-ALIAS a matching gap. Preserve the normal graph layout and expanded-only visibility. All saved analyser settings and audio processing remain unchanged. Windows/PHI visual verification pending.
+
+## v1.23.22 — Expanded spectrum settings and preset compatibility (2026-12-28)
+
+- Add FFT SIZE (Auto or 512–32768 samples), AVG TIME (0–10000 ms, factory 400 ms) and ANTI-ALIAS (factory on) below AMOUNT. Show these only in the actual expanded graph; hide them during normal graph, sequencer preview or preset browser. Preserve graph/sidebar geometry.
+- Auto selects the previous sample-rate-dependent FFT size. Average linear stereo power using elapsed sample time and a 20 dB decay reference; zero disables averaging. Toggle between smoothly stroked and pixel-stepped spectrum drawing. These are analyser-only controls recalled in host instance state, not effect presets, automation parameters or global themes. Changing FFT size invalidates the old spectrum/freeze; AA does not affect sound or the EQ response. 
+- Adopt the Template v0.1.83 tolerant preset/host completion engine. Fill missing parameters or missing/blank values from factory defaults, retain valid values by stable ID, ignore obsolete parameters and save complete current-schema files. Preserve verified schema 19/20 target catalogues and migrate old ordinal EQ slopes to dB/oct; unverified legacy target indices use factory unassigned values instead of guessing. Reject malformed known values, conflicting current-schema targets, wrong product and future schemas. No automatic rewrite of named presets.
+- Apply the Template v0.1.83 centre detent to true bipolar rotaries and both signed MIX readouts, preserving native parameter ranges, Shift precision, typed values and reset gestures. Retain circular hit areas and the existing non-centre resolution.
+- No change to audio processing, parameter IDs, target ordering, preset schema 21, sequencer or themes. Windows/PHI build and visual verification pending.
+
 ## v1.23.21 — EQ display expansion recall (2026-12-26)
 
 - Retain the graph expansion preference and temporary sequencer visibility in each live processor, rather than only in its editor, so closing/reopening the editor when changing PHI tabs does not reset the view. Save both flags with the existing GUI preferences in Settings.ini for a fresh instance or host restart. Missing flags default to the normal unexpanded graph.

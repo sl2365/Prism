@@ -2104,9 +2104,7 @@ public:
         moveSlider.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 14);
         peakSlider.setScrollWheelEnabled(true);
         moveSlider.setScrollWheelEnabled(true);
-        peakSlider.setCentreDetent(0.0, 0.03);
         peakSlider.setDoubleClickReturnValue(true, 0.0);
-        moveSlider.setCentreDetent(0.0, 0.03);
         rateAttachment = makeSliderAttachment(prismfx::sequencer::bankId("sequencerRate", bankIndex), rateSlider);
         startAttachment = makeSliderAttachment(prismfx::sequencer::bankId("sequencerStart", bankIndex), startSlider);
         endAttachment = makeSliderAttachment(prismfx::sequencer::bankId("sequencerEnd", bankIndex), endSlider);
@@ -2598,6 +2596,7 @@ private:
 
     void configureSavedReset(DetentedSlider& slider, juce::String id)
     {
+        slider.configureBipolarDetent();
         if (auto* parameter = processor.parameters.getParameter(id))
         {
             const double initValue = parameter->convertFrom0to1(parameter->getDefaultValue());
@@ -3909,7 +3908,7 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     mixDial = addDial(
         "mix", "MIX",
         "Blend dry and processed audio.");
-    mixDial->slider.setCentreDetent(50.0, 2.0);
+    mixDial->slider.setCentreDetent(50.0);
     mixDial->slider.setDoubleClickReturnValue(true, 50.0);
     mixDial->slider.textFromValueFunction = [](double value)
     {
@@ -3922,7 +3921,6 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     outputDial = addDial(
         "output", "OUT",
         "Adjust the final output level. 0 dB is unity gain.");
-    outputDial->slider.setCentreDetent(0.0, 0.6);
     outputDial->slider.setDoubleClickReturnValue(true, 0.0);
     autoGainButton.setName("Automatic Gain Compensation");
     autoGainButton.setTooltip("Match the wet EQ level to its input gradually, within 12 dB. MIX and OUT remain independent.");
@@ -4014,7 +4012,7 @@ PrismAudioProcessorEditor::PrismAudioProcessorEditor(PrismAudioProcessor& p)
     browserMixDial->slider.setTextBoxStyle(
         juce::Slider::NoTextBox, false, 0, 0);
     browserMixDial->slider.getProperties().set("afterglowTopBarKnob", true);
-    browserMixDial->slider.setCentreDetent(50.0, 2.0);
+    browserMixDial->slider.setCentreDetent(50.0);
     browserMixDial->slider.setDoubleClickReturnValue(true, 50.0);
     browserMixDial->slider.textFromValueFunction = [](double value)
     {
@@ -4480,6 +4478,7 @@ PrismAudioProcessorEditor::Dial* PrismAudioProcessorEditor::addDial(
     if (attachToParameter)
         dial->attachment = std::make_unique<SliderAttachment>(
             processor.parameters, id, dial->slider);
+    dial->slider.configureBipolarDetent();
     if (attachToParameter)
     {
         if (auto* parameter = processor.parameters.getParameter(id))
@@ -5848,7 +5847,7 @@ void PrismAudioProcessorEditor::resized()
     {
         eqGraph->setBounds(18, 62, 818, displayLayout.graphHeight());
         eqGraph->layoutKillHeader();
-        eqGraph->layoutAmountPanel();
+        eqGraph->layoutAmountPanel(displayLayout.graphExpanded());
     }
     // Keep the Template MIX/OUT geometry, reserving the extra height below.
     placeDial(mixDial, 845, 67);

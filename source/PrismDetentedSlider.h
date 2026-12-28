@@ -1,9 +1,10 @@
 #pragma once
+
 #include <JuceHeader.h>
-#include <cmath>
+#include "CentreDetent.h"
+#include <algorithm>
 #include <functional>
 
-// Shared native rotary interaction for the main editor and contextual EQ.
 class PrismDetentedSlider final : public juce::Slider
 {
 public:
@@ -43,20 +44,50 @@ public:
     }
     std::function<bool()> onSavedStateReset;
     std::function<void()> onInitReset;
-    void setCentreDetent(double value, double radius)
+    // Call after the attachment has installed its exact parameter range.
+    // Explicit internal centres (e.g. 50 for a signed 0-100 MIX) use
+    // setCentreDetent instead. Unipolar controls do not get a detent.
+    void configureBipolarDetent()
     {
-        centreDetent = value;
-        detentRadius = juce::jmax(0.0, radius);
-        centreDetentEnabled = true;
-        getProperties().set("hasCentreDetent", true);
-        getProperties().set("centreDetentValue", value);
+        const auto& range = getNormalisableRange();
+        if (range.start < 0.0 && range.end > 0.0)
+            setCentreDetent(0.0);
+        else if (centreDetentEnabled)
+        {
+            centreDetentEnabled = false;
+            getProperties().set("hasCentreDetent", false);
+            repaint();
+        }
     }
+
+    void setCentreDetent(double value)
+    {
+        const auto& range = getNormalisableRange();
+        const double tolerance = (range.end - range.start) * dca::centreDetent::positionEpsilon;
+        centreDetentEnabled = value > range.start && value < range.end
+            && std::abs(range.snapToLegalValue(value) - value) <= tolerance;
+        centreDetentValue = value;
+        getProperties().set("hasCentreDetent", centreDetentEnabled);
+        getProperties().set("centreDetentValue", value);
+        repaint();
+    }
+
     double snapValue(double attemptedValue, DragMode dragMode) override
     {
-        if (centreDetentEnabled && dragMode != notDragging
-            && std::abs(attemptedValue - centreDetent) <= detentRadius)
-            return centreDetent;
-        return attemptedValue;
+        // JUCE also calls snapValue for typed values, with notDragging.
+        // Enable snapping for that mode only within a real wheel event.
+        if (!centreDetentEnabled || (dragMode == notDragging && !wheelGesture))
+            return attemptedValue;
+
+        const auto& range = getNormalisableRange();
+        const auto interaction = wheelGesture ? dca::centreDetent::Interaction::wheel
+            : fineDrag ? dca::centreDetent::Interaction::fineDrag
+                       : dca::centreDetent::Interaction::drag;
+        return dca::centreDetent::snap(
+            attemptedValue, centreDetentValue,
+            range.convertTo0to1(getValue()),
+            range.convertTo0to1(std::clamp(attemptedValue, range.start, range.end)),
+            range.convertTo0to1(centreDetentValue), interaction);
     }
     void mouseDown(const juce::MouseEvent& event) override
     {
@@ -74,7 +105,8 @@ public:
         if (normalDragSensitivity > 0)
             setMouseDragSensitivity(normalDragSensitivity);
         normalDragSensitivity = 0;
-        if (event.mods.isLeftButtonDown() && event.mods.isShiftDown())
+        fineDrag = event.mods.isLeftButtonDown() && event.mods.isShiftDown();
+        if (fineDrag)
         {
             normalDragSensitivity = getMouseDragSensitivity();
             setMouseDragSensitivity(normalDragSensitivity * 5);
@@ -95,6 +127,7 @@ public:
             return;
         }
         juce::Slider::mouseUp(event);
+        fineDrag = false;
         if (normalDragSensitivity > 0)
         {
             setMouseDragSensitivity(normalDragSensitivity);
@@ -113,6 +146,12 @@ public:
             adjusted.deltaX *= 0.2f;
             adjusted.deltaY *= 0.2f;
         }
+        // Commit pending typed text before scoping the wheel-only detent.
+        // The native wheel keeps its legal steps and begin/end host gestures.
+        if (centreDetentEnabled && isEnabled() && !event.mods.isAnyMouseButtonDown()
+            && (adjusted.deltaX != 0.0f || adjusted.deltaY != 0.0f))
+            hideTextBox(false);
+        const juce::ScopedValueSetter<bool> wheelScope(wheelGesture, true);
         juce::Slider::mouseWheelMove(event, adjusted);
     }
     void mouseDoubleClick(const juce::MouseEvent& event) override
@@ -133,10 +172,10 @@ public:
         juce::Slider::mouseDoubleClick(event);
     }
 private:
-    double centreDetent = 0.0;
-    double detentRadius = 0.0;
+    double centreDetentValue = 0.0;
+    bool fineDrag = false;
+    bool wheelGesture = false;
     bool centreDetentEnabled = false;
     bool middleResetGesture = false, outsideRotaryGesture = false;
     int normalDragSensitivity = 0;
 };
-

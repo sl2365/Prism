@@ -118,6 +118,8 @@ public:
     static juce::String killId(int slot, const char* field)
     { return "kill" + juce::String(slot + 1) + field; }
     prismSpectrum::Capture& spectrumCapture() noexcept { return spectrum; }
+    prismSpectrum::Settings getSpectrumSettings() const noexcept { return prismSpectrum::Settings::unpack(spectrumDisplaySettings.load(std::memory_order_relaxed)); }
+    void setSpectrumSettings(prismSpectrum::Settings);
     double getEqSampleRate() const noexcept { return eqDisplayRate.load(std::memory_order_relaxed); }
     bool isEqMono() const noexcept { return eqDisplayMono.load(std::memory_order_relaxed); }
     float getTimingWeight(int index) const noexcept { return timingWeights[static_cast<size_t>(index)].load(std::memory_order_relaxed); }
@@ -272,6 +274,7 @@ private:
     std::atomic<unsigned int> soloMask {0};
     std::atomic<bool> noteSnap {false};
     std::atomic<unsigned int> graphDisplayMask {defaultGraphDisplay};
+    std::atomic<uint32_t> spectrumDisplaySettings {prismSpectrum::Settings{}.pack()};
     std::atomic<bool> killToggleMode {true};
     std::atomic<unsigned int> heldKills {0u};
     std::atomic<bool> heldKillInvert {false};

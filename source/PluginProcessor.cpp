@@ -101,6 +101,8 @@ void PrismAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
 {
     // Presets never carry instance-only UI state, even if externally edited.
     state.removeProperty("graphDisplay", nullptr);
+    for (const auto* key : {"spectrumBlockSize","spectrumAverageMs","spectrumAntiAlias"})
+        state.removeProperty(key,nullptr);
     state.removeProperty("killToggleMode", nullptr);
     state.removeProperty("instanceZoom", nullptr);
 
@@ -584,12 +586,36 @@ juce::Result PrismAudioProcessor::savePresetToFile(
 juce::Result PrismAudioProcessor::completeCompatibleState(juce::ValueTree& state, bool hostState)
 {
     using namespace prismfx::sequencer;
-    // Preserve Prism's two host-instance-only graph/performance properties.
+    // Preserve Prism host-instance-only graph/performance properties.
     // The common completion engine intentionally only carries shared properties.
     const auto graph = state.getProperty("graphDisplay");
     const auto killMode = state.getProperty("killToggleMode");
     const bool hadGraph = state.hasProperty("graphDisplay");
     const bool hadKillMode = state.hasProperty("killToggleMode");
+    const auto spectrumState=state.createCopy();
+    // Before schema 20, conventional slope was an ordinal (6,12,24,36,48 dB/oct).
+    // Migrate recognised old choices without treating a current dB value as an index.
+    double schemaNumber=0.0;
+    const bool legacySlope=!state.hasProperty("schemaVersion")
+        || state.getProperty("schemaVersion").toString().trim().isEmpty()
+        || (dca::presetState::number(state.getProperty("schemaVersion"),schemaNumber) && schemaNumber<20.0);
+    if (legacySlope)
+        for (int i=0;i<state.getNumChildren();++i)
+        {
+            auto field=state.getChild(i);
+            if (!field.hasType("PARAM")) continue;
+            for (int point=0;point<prismEq::pointCount;++point)
+                if (field.getProperty("id").toString()==pointId(point,"Slope"))
+                {
+                    double choice=0.0;
+                    if (dca::presetState::number(field.getProperty("value"),choice) && choice>=0.0 && choice<=4.0 && std::floor(choice)==choice)
+                    {
+                        constexpr std::array<int,5> slopes{{6,12,24,36,48}};
+                        field.setProperty("value",slopes[static_cast<size_t>(choice)],nullptr);
+                    }
+                    break;
+                }
+        }
     const auto result = dca::presetState::complete(state, factoryParameterState, parameters,
         stateSchemaVersion, bankCount, targetSlotCount, static_cast<int>(Waveform::sine),
         [](int schema)
@@ -597,13 +623,16 @@ juce::Result PrismAudioProcessor::completeCompatibleState(juce::ValueTree& state
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
             // v1.23.11: exact prefix of the current catalogue, before Gate ATT/REL.
             if (schema == 20) return 143;
-            return -1; // Earlier EQ slope/target semantics are not verified compatible.
+            if (schema == 19) return 127; // Verified exact prefix before continuous slope targets.
+            return -1; // Unverified catalogues restore stable parameter IDs only.
         },
         isTargetAssignmentId, targetParameterId, juce::Identifier("instanceZoom"), hostState);
     if (result.wasOk() && hostState)
     {
         if (hadGraph) state.setProperty("graphDisplay", graph, nullptr);
         if (hadKillMode) state.setProperty("killToggleMode", killMode, nullptr);
+        for (const auto* key : {"spectrumBlockSize","spectrumAverageMs","spectrumAntiAlias"})
+            if (spectrumState.hasProperty(key)) state.setProperty(key,spectrumState.getProperty(key),nullptr);
     }
     return result;
 }
@@ -1010,7 +1039,7 @@ bool PrismAudioProcessor::validateSequencerTargetState(const juce::ValueTree& st
                 const auto child = state.getChild(i);
                 if (child.getProperty("id").toString() != id) continue;
                 if (++matches != 1 || !child.hasProperty("value")) return false;
-                const auto valueText = child.getProperty("value").toString();
+                const auto valueText = child.getProperty("value").toString().trim();
                 const auto* begin = valueText.toRawUTF8();
                 const auto* end = begin + valueText.getNumBytesAsUTF8();
                 double value = 0.0;
@@ -1706,6 +1735,13 @@ void PrismAudioProcessor::setGraphDisplay(unsigned int mask)
         updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
+void PrismAudioProcessor::setSpectrumSettings(prismSpectrum::Settings settings)
+{
+    const auto packed=prismSpectrum::Settings::normalised(settings).pack();
+    if (spectrumDisplaySettings.exchange(packed,std::memory_order_relaxed)!=packed)
+        updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
 void PrismAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     const juce::ScopedLock lock(midiStateLock);
@@ -1714,6 +1750,10 @@ void PrismAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
     state.setProperty("instanceZoom", getInstanceZoom(), nullptr);
     state.setProperty("graphDisplay", static_cast<int>(graphDisplay()), nullptr);
     state.setProperty("killToggleMode", isKillToggleMode(), nullptr);
+    const auto settings=getSpectrumSettings();
+    state.setProperty("spectrumBlockSize",settings.blockSize,nullptr);
+    state.setProperty("spectrumAverageMs",settings.averageMs,nullptr);
+    state.setProperty("spectrumAntiAlias",settings.antiAlias ? 1 : 0,nullptr);
     writeMidiMappingsToState(state);
     if (const auto xml = state.createXml())
         copyXmlToBinary(*xml, destination);
@@ -1735,9 +1775,19 @@ void PrismAudioProcessor::setStateInformation(const void* data, int size)
     graphDisplayMask.store(display >= 0
         ? (static_cast<unsigned int>(display) & allGraphDisplay) : defaultGraphDisplay, std::memory_order_relaxed);
     killToggleMode.store(static_cast<bool>(state.getProperty("killToggleMode", true)), std::memory_order_relaxed);
-    state.removeProperty("killToggleMode", nullptr);
-    state.removeProperty("graphDisplay", nullptr);
-    state.removeProperty("instanceZoom", nullptr);
+    const auto readSetting=[&state](const char* key,int fallback,int high)
+    {
+        double value=0.0;
+        if (!dca::presetState::number(state.getProperty(key),value) || value<0.0
+            || value>static_cast<double>(high) || std::floor(value)!=value) return fallback;
+        return static_cast<int>(value);
+    };
+    const auto settings=prismSpectrum::Settings::normalised({
+        readSetting("spectrumBlockSize",0,32768),
+        readSetting("spectrumAverageMs",prismSpectrum::Settings::defaultAverageMs,prismSpectrum::Settings::maxAverageMs),
+        readSetting("spectrumAntiAlias",1,1)!=0});
+    spectrumDisplaySettings.store(settings.pack(),std::memory_order_relaxed);
+    stripInstanceProperties(state);
     setSavedParameterState(state);
     parameters.replaceState(state);
     for (int bank = 0; bank < prismfx::sequencer::bankCount; ++bank)

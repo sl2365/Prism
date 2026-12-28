@@ -69,10 +69,7 @@ public:
             knob.onValueChange=[this,i] { if (dynamicKnobs[i].isShowing() && dynamicKnobs[i].isMouseOverOrDragging()) showHelp(dynamicHelp[i]); };
             addChildComponent(knob); addChildComponent(label);
         }
-        knobs[3].setCentreDetent(0.0,0.1);
         knobs[3].setVisible(false); labels[3].setVisible(false);
-        dynamicKnobs[1].setCentreDetent(0.0,0.1);
-        knobs[1].setCentreDetent(0.0, 0.1);
         power.setName("Power"); power.setTooltip("POWER | Enable or bypass this EQ point.");
         power.getProperties().set("statusLedOnly", true);
         power.getProperties().set("ledDiameter", 8.0f);
@@ -175,6 +172,7 @@ public:
             knob.getProperties().set("midiLearnId", id);
             knob.setColour(juce::Slider::rotarySliderFillColourId, pointColour);
             attachments[i] = std::make_unique<SliderAttachment>(processor.parameters, id, knob);
+            knob.configureBipolarDetent();
             knob.textFromValueFunction = [i](double value)
             {
                 if (i == 0) return juce::String(value, 1) + " Hz";
@@ -204,6 +202,7 @@ public:
             knob.getProperties().set("midiLearnId",id);
             knob.setColour(juce::Slider::rotarySliderFillColourId,pointColour);
             dynamicAttachments[i]=std::make_unique<SliderAttachment>(processor.parameters,id,knob);
+            knob.configureBipolarDetent();
             knob.textFromValueFunction=[i](double value) { return juce::String(value==0.0?0.0:value,1)+(i<2?" dB":" ms"); };
             knob.valueFromTextFunction=[](const juce::String& text) { return text.getDoubleValue(); };
             knob.updateText();
@@ -221,6 +220,7 @@ public:
             auto& knob=killKnobs[i]; const auto id=processor.pointId(index,killFields[i]);
             knob.getProperties().set("midiLearnId",id); knob.setColour(juce::Slider::rotarySliderFillColourId,pointColour);
             killAttachments[i]=std::make_unique<SliderAttachment>(processor.parameters,id,knob);
+            knob.configureBipolarDetent();
             knob.textFromValueFunction=[i](double value) { if (i==0 && value<=prismEq::minHz) return juce::String("DC"); if (i==1 && value>=prismEq::maxHz) return juce::String("Nyquist"); return juce::String(value,1)+" Hz"; };
             knob.valueFromTextFunction=[i](const juce::String& text) { if (i==0 && text.equalsIgnoreCase("DC")) return static_cast<double>(prismEq::minHz); if (i==1 && text.equalsIgnoreCase("Nyquist")) return static_cast<double>(prismEq::maxHz); return text.getDoubleValue(); };
             knob.updateText(); const auto* parameter=processor.parameters.getParameter(id);

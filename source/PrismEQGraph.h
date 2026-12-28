@@ -49,10 +49,11 @@ public:
             knob.onInitReset=[this,i,initial]{globalSliders[i].setValue(initial,juce::sendNotificationSync);};
             knob.onSavedStateReset=[this,i,id]{if(const auto saved=processor.getSavedParameterValue(id)){globalSliders[i].setValue(*saved,juce::sendNotificationSync);return true;}return false;};
             knob.onValueChange=[this,i]{if(globalSliders[i].isMouseOverOrDragging()) showHelp(globalHelp[i]);};
-            knob.setCentreDetent(0.0,0.5);
+            knob.configureBipolarDetent();
             knob.updateText(); amountPanel.addAndMakeVisible(knob); amountPanel.addAndMakeVisible(label);
         }
         amountPanel.setInterceptsMouseClicks(false,true);
+        setupSpectrumControls();
         killHeader.setInterceptsMouseClicks(false, true);
         killMode.setName("Kill mode");
         killMode.setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -136,6 +137,20 @@ public:
         const bool showing = isShowing();
         // Recover even if the host steals the mouse capture during a hold.
         if (!killHeader.isShowing() || !juce::ModifierKeys::getCurrentModifiersRealtime().isLeftButtonDown()) processor.clearHeldPerformanceControls();
+        const auto settings=processor.getSpectrumSettings();
+        if (settings.pack()!=lastSpectrumSettings)
+        {
+            const auto previous=prismSpectrum::Settings::unpack(lastSpectrumSettings);
+            if (previous.isKeysMode()!=settings.isKeysMode()
+                || previous.resolvedSize(processor.getEqSampleRate())!=settings.resolvedSize(processor.getEqSampleRate()))
+            {
+                spectrumFrozen=false;
+                spectrumAnalysis.clear();
+            }
+            lastSpectrumSettings=settings.pack();
+            refreshSpectrumControls(settings);
+            repaint();
+        }
         if (spectrumFrozen && frozenRate != processor.getEqSampleRate()) spectrumFrozen=false;
         const bool analyse = showing && !spectrumFrozen && (processor.graphDisplay() & (PrismAudioProcessor::spectrumIn | PrismAudioProcessor::spectrumOut)) != 0;
         capture.setEnabled(analyse);
@@ -143,7 +158,7 @@ public:
         if (spectrumFrozen) { spectrumWasShowing=false; return; }
         if (!analyse && !spectrumWasShowing) return;
         spectrumWasShowing=analyse;
-        if (spectrumAnalysis.tick(capture,processor.getEqSampleRate())) repaint();
+        if (spectrumAnalysis.tick(capture,processor.getEqSampleRate(),settings)) repaint();
     }
     void refreshKillHeader() { (void) refreshKills(); (void) refreshGlobalAmount(); }
     void refresh()
@@ -237,8 +252,13 @@ public:
     {
         if (const auto help = pointPanel.helpForComponent(component); help.isNotEmpty()) return help;
         for(auto* c=component;c!=nullptr && c!=this && c!=&killHeader;c=c->getParentComponent())
+        {
             for(size_t i=0;i<globalSliders.size();++i)
                 if(c==&globalSliders[i] || c==&globalLabels[i]) return globalHelp[i];
+            if (c==&fftLabel || c==&fftSize) return fftSize.getTooltip();
+            if (c==&averageLabel || c==&averageTime) return averageTime.getTooltip();
+            if (c==&antiAlias) return antiAlias.getTooltip();
+        }
         if (component == &killMode) return killMode.getTooltip();
         if (component == &moveAll) return moveAll.getTooltip();
         if (component == &monitorLatch) return monitorLatch.getTooltip();
@@ -257,16 +277,32 @@ public:
     {
         expandGraph.setToggleState(expanded,juce::dontSendNotification);
     }
-    void layoutAmountPanel()
+    void layoutAmountPanel(bool expanded)
     {
-        amountPanel.setBounds(842,261,66,68);
-        globalLabels[0].setBounds(0,0,66,13);
-        globalSliders[0].setBounds(3,13,60,54);
+        // Match the existing MIX/OUT 87 px vertical pitch; leave AMOUNT
+        // and the normal-height layout at their original positions.
+        constexpr int pitch=87, labelHeight=13, knobHeight=54;
+        constexpr int controlsHeight=2*pitch+18;
+        amountPanel.setBounds(842,261,66,expanded ? pitch+controlsHeight : 68);
+        globalLabels[0].setBounds(0,0,66,labelHeight);
+        globalSliders[0].setBounds(3,labelHeight,60,knobHeight);
+        spectrumControls.setBounds(0,pitch,66,controlsHeight);
+        fftLabel.setBounds(0,0,66,labelHeight);
+        fftSize.setBounds(3,labelHeight,60,knobHeight);
+        averageLabel.setBounds(0,pitch,66,labelHeight);
+        averageTime.setBounds(3,pitch+labelHeight,60,knobHeight);
+        antiAlias.setBounds(3,2*pitch-2,60,20);
+        if (!expanded && spectrumControls.isVisible())
+        {
+            fftSize.hideTextBox(false);
+            averageTime.hideTextBox(false);
+        }
+        spectrumControls.setVisible(expanded);
     }
     bool isGraphToolbarComponent(const juce::Component* component) const noexcept
     {
         for (auto* c=component;c!=nullptr && c!=&killHeader;c=c->getParentComponent())
-            if(c==&moveAll || c==&monitorLatch || c==&expandGraph || c==&globalSliders[0] || c==&globalLabels[0]) return true;
+            if(c==&moveAll || c==&monitorLatch || c==&expandGraph || c==&globalSliders[0] || c==&globalLabels[0] || c==&spectrumControls) return true;
         return false;
     }
     void layoutKillHeader()
@@ -482,7 +518,27 @@ public:
         for (int i=0;i<prismEq::pointCount;++i) if (i!=selected && snapshots[static_cast<size_t>(i)].created) paintPoint(g,i);
         if (selected>=0 && snapshots[static_cast<size_t>(selected)].created) paintPoint(g,selected);
     }
-    void mouseMove(const juce::MouseEvent& e) override { helpFor(hit(e.position)); }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        const int index=hit(e.position);
+        const auto area=plot();
+        if (index<0 && processor.getSpectrumSettings().isKeysMode() && area.contains(e.position))
+        {
+            setMouseCursor(juce::MouseCursor::NormalCursor);
+            const float frequency=prismEq::frequencyAt((e.position.x-area.getX())/area.getWidth());
+            const int note=prismEq::keyboard::nearest(frequency);
+            constexpr std::array<const char*,12> names{{"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"}};
+            const auto noteCaption=juce::String(names[static_cast<size_t>(note%12)])+juce::String(note/12-1);
+            auto detail="KEYS | "+noteCaption+" - "+juce::String(prismEq::keyboard::frequency(note),2)+" Hz";
+            if (spectrumAnalysis.available())
+            {
+                if (visible(PrismAudioProcessor::spectrumIn)) detail+=" | IN "+juce::String(spectrumAnalysis.noteLevel(0,note),1)+" dBFS";
+                if (visible(PrismAudioProcessor::spectrumOut)) detail+=" | OUT "+juce::String(spectrumAnalysis.noteLevel(1,note),1)+" dBFS";
+            }
+            showHelp(detail);
+        }
+        else helpFor(index);
+    }
     void mouseDown(const juce::MouseEvent& e) override
     {
         endDrag(); refresh(); const int index=hit(e.position);
@@ -761,7 +817,11 @@ private:
         Icon icon;
     };
     struct KillSlot { Param* assignment = nullptr; Param* enabled = nullptr; KillButton button; ParameterDragLabel drag; };
-    juce::Component killHeader, amountPanel;
+    juce::Component killHeader, amountPanel, spectrumControls;
+    juce::Label fftLabel, averageLabel;
+    PrismDetentedSlider fftSize, averageTime;
+    juce::ToggleButton antiAlias;
+    uint32_t lastSpectrumSettings=prismSpectrum::Settings{}.pack();
     PerformanceModeButton killMode;
     ToolbarToggle moveAll{ToolbarToggle::Icon::move}, monitorLatch{ToolbarToggle::Icon::headphones},
                   expandGraph{ToolbarToggle::Icon::expand};
@@ -990,12 +1050,162 @@ private:
         g.setColour(colour.withAlpha(0.23f)); g.fillPath(cache.fill);
         g.setColour(colour.withAlpha(0.85f)); g.strokePath(cache.response,juce::PathStrokeType(1.3f));
     }
+    void setupSpectrumControls()
+    {
+        const auto setupLabel=[](juce::Label& label,const char* caption,const juce::String& help)
+        {
+            label.setName(caption); label.setText(caption,juce::dontSendNotification);
+            label.setJustificationType(juce::Justification::centred);
+            label.setFont(juce::Font(juce::FontOptions(10.5f,juce::Font::bold)));
+            label.setTooltip(help);
+            label.setColour(juce::Label::textColourId,juce::Colour(0xff8d949e));
+        };
+        const auto setupKnob=[](PrismDetentedSlider& knob)
+        {
+            knob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+            knob.setTextBoxStyle(juce::Slider::TextBoxBelow,false,60,14);
+            knob.setMouseDragSensitivity(100);
+            knob.setScrollWheelEnabled(true);
+            knob.setColour(juce::Slider::rotarySliderFillColourId,juce::Colour(0xffd2b84f));
+            knob.setColour(juce::Slider::textBoxTextColourId,juce::Colour(0xffb5bac0));
+            knob.setColour(juce::Slider::textBoxBackgroundColourId,juce::Colours::transparentBlack);
+            knob.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
+        };
+        fftSize.setName("FFT Block Size");
+        fftSize.setTooltip("FFT SIZE | Select the FFT block size. Larger blocks improve frequency resolution; smaller blocks respond faster. Auto follows sample rate; Keys shows spectral peaks aligned to piano notes.");
+        setupKnob(fftSize);
+        const auto& sizes=prismSpectrum::Settings::blockSizes;
+        // Only the UI uses the ordinal. The processor/host still stores the
+        // actual sample count (zero for Auto, 1 for Keys), preserving all saved states.
+        fftSize.setRange(0.0,static_cast<double>(sizes.size()-1),1.0);
+        fftSize.textFromValueFunction=[](double position)
+        {
+            const auto& choices=prismSpectrum::Settings::blockSizes;
+            const int index=juce::jlimit(0,static_cast<int>(choices.size())-1,juce::roundToInt(position));
+            const int samples=choices[static_cast<size_t>(index)];
+            return samples==0 ? juce::String("Auto")
+                : samples==prismSpectrum::Settings::keysMode ? juce::String("Keys") : juce::String(samples);
+        };
+        fftSize.valueFromTextFunction=[this](const juce::String& text)
+        {
+            const auto entry=text.trim();
+            if (entry.equalsIgnoreCase("Auto") || entry=="0") return 0.0;
+            if (entry.equalsIgnoreCase("Keys")) return 1.0;
+            const auto& choices=prismSpectrum::Settings::blockSizes;
+            for (size_t i=2;i<choices.size();++i)
+                if (entry==juce::String(choices[i])) return static_cast<double>(i);
+            return fftSize.getValue();
+        };
+        fftSize.setDoubleClickReturnValue(true,0.0);
+        fftSize.onInitReset=[this]{ fftSize.setValue(0.0,juce::sendNotificationSync); };
+        setupLabel(fftLabel,"FFT SIZE",fftSize.getTooltip());
+        fftSize.onValueChange=[this]
+        {
+            const auto& choices=prismSpectrum::Settings::blockSizes;
+            const int index=juce::jlimit(0,static_cast<int>(choices.size())-1,juce::roundToInt(fftSize.getValue()));
+            auto settings=processor.getSpectrumSettings();
+            settings.blockSize=choices[static_cast<size_t>(index)];
+            processor.setSpectrumSettings(settings); updateSpectrum(); showHelp(fftSize.getTooltip());
+        };
+        fftSize.updateText();
+
+        averageTime.setName("Average Time");
+        averageTime.setTooltip("AVG TIME | Spectrum averaging time, measured as 20 dB decay in ms. 0 ms disables averaging.");
+        setupKnob(averageTime);
+        averageTime.setRange(0.0,static_cast<double>(prismSpectrum::Settings::maxAverageMs),1.0);
+        // Continuous offset-log mapping: good short-time resolution with no
+        // dead zone at zero or artificial jumps to the first non-zero value.
+        averageTime.setNormalisableRange(juce::NormalisableRange<double>(0.0,
+            static_cast<double>(prismSpectrum::Settings::maxAverageMs),
+            [](double lo,double hi,double n){ return lo+100.0*std::expm1(n*std::log1p((hi-lo)/100.0)); },
+            [](double lo,double hi,double v){ return std::log1p((v-lo)/100.0)/std::log1p((hi-lo)/100.0); },
+            [](double lo,double hi,double v){ return std::clamp(std::round(v),lo,hi); }));
+        averageTime.textFromValueFunction=[](double v){ return juce::String(juce::roundToInt(v))+"ms"; };
+        averageTime.valueFromTextFunction=[](const juce::String& text){ return text.getDoubleValue(); };
+        averageTime.setDoubleClickReturnValue(true,prismSpectrum::Settings::defaultAverageMs);
+        averageTime.onInitReset=[this]{ averageTime.setValue(prismSpectrum::Settings::defaultAverageMs,juce::sendNotificationSync); };
+        averageTime.onValueChange=[this]
+        {
+            auto settings=processor.getSpectrumSettings();
+            settings.averageMs=juce::roundToInt(averageTime.getValue());
+            processor.setSpectrumSettings(settings); showHelp(averageTime.getTooltip());
+        };
+        setupLabel(averageLabel,"AVG TIME",averageTime.getTooltip());
+        antiAlias.setName("Anti-alias");
+        antiAlias.setButtonText("ANTI-ALIAS");
+        antiAlias.setTooltip("ANTI-ALIAS | Smooth the spectrum trace drawing. Off draws a pixel-stepped trace. No effect on sound.");
+        antiAlias.setClickingTogglesState(true);
+        antiAlias.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        antiAlias.getProperties().set("standardTextButton",true);
+        antiAlias.getProperties().set("yellowActive",true);
+        antiAlias.onClick=[this]
+        {
+            auto settings=processor.getSpectrumSettings(); settings.antiAlias=antiAlias.getToggleState();
+            processor.setSpectrumSettings(settings); updateSpectrum(); showHelp(antiAlias.getTooltip());
+        };
+        spectrumControls.setInterceptsMouseClicks(false,true);
+        for (auto* c : std::array<juce::Component*,5>{{&fftLabel,&fftSize,&averageLabel,&averageTime,&antiAlias}})
+            spectrumControls.addAndMakeVisible(*c);
+        amountPanel.addChildComponent(spectrumControls);
+        const auto settings=processor.getSpectrumSettings();
+        lastSpectrumSettings=settings.pack();
+        refreshSpectrumControls(settings);
+    }
+
+    void refreshSpectrumControls(prismSpectrum::Settings settings)
+    {
+        const auto& sizes=prismSpectrum::Settings::blockSizes;
+        const auto index=std::find(sizes.begin(),sizes.end(),settings.blockSize)-sizes.begin();
+        fftSize.setValue(static_cast<double>(index),juce::dontSendNotification);
+        averageTime.setValue(settings.averageMs,juce::dontSendNotification);
+        antiAlias.setToggleState(settings.antiAlias,juce::dontSendNotification);
+    }
+
+    void paintNoteSpectrum(juce::Graphics& g, juce::Rectangle<float> area,
+                           juce::Colour input,juce::Colour output,bool smooth)
+    {
+        namespace keys=prismEq::keyboard;
+        const auto noteX=[&](double note){ return area.getX()+keys::edge(note)*area.getWidth(); };
+        const auto levelY=[&](float db)
+        {
+            return area.getY()+(prismSpectrum::Analysis::ceilingDb-db)
+                /(prismSpectrum::Analysis::ceilingDb-prismSpectrum::Analysis::floorDb)*area.getHeight();
+        };
+        const bool both=visible(PrismAudioProcessor::spectrumIn) && visible(PrismAudioProcessor::spectrumOut);
+        for (int tap=0;tap<2;++tap)
+        {
+            if (!visible(tap==0?PrismAudioProcessor::spectrumIn:PrismAudioProcessor::spectrumOut)) continue;
+            const auto colour=tap==0?input:output;
+            // Each peak occupies its semitone cell, with a narrow gap between
+            // neighbouring notes. The same note-to-x map draws the piano.
+            const double half=(both && tap==1)?0.27:0.42;
+            for (int note=keys::first();note<=keys::last();++note)
+            {
+                const float db=spectrumAnalysis.noteLevel(tap,note);
+                if (db<=prismSpectrum::Analysis::floorDb) continue;
+                float left=noteX(note-half),right=noteX(note+half),top=levelY(db);
+                if (!smooth)
+                {
+                    left=static_cast<float>(juce::roundToInt(left));
+                    right=static_cast<float>(juce::roundToInt(right));
+                    top=static_cast<float>(juce::roundToInt(top));
+                }
+                if (right<=left || top>=area.getBottom()) continue;
+                g.setColour(colour.withAlpha(tap==0?0.14f:0.21f));
+                g.fillRect(left,top,right-left,area.getBottom()-top);
+                g.setColour(colour.withAlpha(tap==0?0.65f:0.95f));
+                g.fillRect(left,top,right-left,std::min(1.0f,area.getBottom()-top));
+            }
+        }
+    }
+
     void paintSpectrum(juce::Graphics& g, juce::Rectangle<float> area)
     {
         const auto& palette=processor.componentPalette();
         const auto input=prismTheme::colour(palette,prismTheme::spectrumIn);
         const auto output=prismTheme::colour(palette,prismTheme::spectrumOut);
         const auto axis=prismTheme::colour(palette,prismTheme::text);
+        const auto settings=processor.getSpectrumSettings();
         const auto y=[&](float db) { return area.getY()+(prismSpectrum::Analysis::ceilingDb-db)
             /(prismSpectrum::Analysis::ceilingDb-prismSpectrum::Analysis::floorDb)*area.getHeight(); };
         g.setFont(juce::FontOptions(9.0f));
@@ -1008,12 +1218,19 @@ private:
         if (!spectrumAnalysis.available()) return;
         juce::Graphics::ScopedSaveState clip(g);
         g.reduceClipRegion(area.getSmallestIntegerContainer());
+        if (settings.isKeysMode())
+        {
+            paintNoteSpectrum(g,area,input,output,settings.antiAlias);
+            return;
+        }
         const int columns=juce::jmax(1,juce::roundToInt(area.getWidth()));
+        const bool smooth=settings.antiAlias;
         for (int tap=0;tap<2;++tap)
         {
             if (!visible(tap==0 ? PrismAudioProcessor::spectrumIn : PrismAudioProcessor::spectrumOut)) continue;
-            juce::Path line;
+            juce::Path line, rasterLine, rasterFill;
             float lastX=area.getX();
+            int previousY=0;
             for (int col=0;col<=columns;++col)
             {
                 const float n=static_cast<float>(col)/static_cast<float>(columns);
@@ -1022,12 +1239,32 @@ private:
                 lastX=area.getX()+n*area.getWidth();
                 const double half=0.5/static_cast<double>(columns);
                 const float db=spectrumAnalysis.level(tap,hz,prismEq::frequencyAt(static_cast<float>(n-half)),prismEq::frequencyAt(static_cast<float>(n+half)));
-                if (col==0) line.startNewSubPath(lastX,y(db)); else line.lineTo(lastX,y(db));
+                if (smooth)
+                {
+                    if (col==0) line.startNewSubPath(lastX,y(db)); else line.lineTo(lastX,y(db));
+                }
+                else
+                {
+                    const int px=juce::roundToInt(lastX), py=juce::roundToInt(y(db));
+                    if (col==0) previousY=py;
+                    const int top=std::min(previousY,py), bottom=std::max(previousY,py);
+                    rasterLine.addRectangle(static_cast<float>(px),static_cast<float>(top),1.0f,static_cast<float>(bottom-top+1));
+                    const int height=juce::roundToInt(area.getBottom())-py;
+                    if (height>0) rasterFill.addRectangle(static_cast<float>(px),static_cast<float>(py),1.0f,static_cast<float>(height));
+                    previousY=py;
+                }
             }
             const auto colour=tap==0?input:output;
-            auto fill=line; fill.lineTo(lastX,area.getBottom()); fill.lineTo(area.getX(),area.getBottom()); fill.closeSubPath();
-            g.setColour(colour.withAlpha(tap==0?0.09f:0.13f)); g.fillPath(fill);
-            g.setColour(colour.withAlpha(tap==0?0.55f:0.85f)); g.strokePath(line,juce::PathStrokeType(1.0f));
+            g.setColour(colour.withAlpha(tap==0?0.09f:0.13f));
+            if (smooth)
+            {
+                auto fill=line; fill.lineTo(lastX,area.getBottom()); fill.lineTo(area.getX(),area.getBottom()); fill.closeSubPath();
+                g.fillPath(fill);
+            }
+            else g.fillPath(rasterFill);
+            g.setColour(colour.withAlpha(tap==0?0.55f:0.85f));
+            if (smooth) g.strokePath(line,juce::PathStrokeType(1.0f));
+            else g.fillPath(rasterLine);
         }
     }
     int selected=-1,dragIndex=-1;
