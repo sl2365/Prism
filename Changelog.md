@@ -1,3 +1,13 @@
+## v1.24.1 — Responsive Keys spectrum and middle C marker (2026-12-28)
+
+- Mark C4 below its exact piano-key centre in the existing frequency label row whenever the keyboard is visible. Preserve the graph height, keyboard highlights and all controls.
+- Replace the single long Keys-mode FFT window with four overlapping, independently averaged and refreshed octave-range windows. At 48 kHz, use 8192 samples from C4 upwards, 16384 for C3–B3, 32768 for C2–B2, and 65536 below C2; scale each window with sample rate. Refresh at up to 30, 15, 10 and 6 frames per second respectively. This makes upper and midrange notes appear and respond more quickly while preserving the original sub-bass resolution and note-aligned display.
+- Verified note accuracy at 44.1, 48, 96 and 192 kHz and initial response time at 48 kHz (approximately 200 ms for C4+, 367 ms for C3, 700 ms for C2 and 1367 ms for A0, at 30 Hz UI ticks). Long bass windows remain slower by design. Extra overlapping transforms are editor-only; live Windows performance and PHI visual verification pending. Numeric FFT modes, audio DSP and saved analyser settings remain unchanged.
+
+## v1.24.0 — Version update (2026-12-28)
+
+- Establish v1.24.0 as the new release version; retain all v1.23.24 functionality unchanged.
+
 ## v1.23.24 — Piano-key spectrum analyser (2026-12-28)
 
 - Add Keys as the second FFT SIZE rotary position, directly between Auto and 512. Use a high-resolution, sample-rate-scaled Hann FFT (65536 / 131072 / 262144 samples) and group interpolated spectrum peaks into nearest equal-tempered notes (A4 = 440 Hz) using the existing piano keyboard mapping. Show separate themed IN/OUT note bars with hover note name, frequency and available levels. Preserve AVG TIME, ANTI-ALIAS, keyboard and trace visibility options, and all original numeric sizes.

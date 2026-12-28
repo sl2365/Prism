@@ -105,14 +105,16 @@ private:
 // Editor-only analysis. Stereo is packed into one complex transform per tap,
 // then separated to calculate mean channel power without phase cancellation.
 // Hann coherent-gain correction: a full-scale bin-centred sine reads 0 dBFS.
-class Analysis
+class AnalysisWindow
 {
 public:
     static constexpr float floorDb=-90.0f, ceilingDb=12.0f;
-    void configure(double rate, Settings settings={})
+    void configure(double rate,size_t fftSize,bool noteMode,int lowNote=0,int highNote=143)
     {
         sampleRate=rate;
-        size=settings.resolvedSize(rate);
+        size=fftSize;
+        keyMode=noteMode;
+        firstNote=lowNote; lastNote=highNote;
         history.resize(size); work.resize(size); window.resize(size); reverse.resize(size); twiddle.resize(size/2);
         for (size_t i=0,j=0;i<size;++i)
         {
@@ -126,62 +128,42 @@ public:
             twiddle[i]={static_cast<float>(std::cos(a)),static_cast<float>(std::sin(a))};
         }
         for (auto& p:power) p.assign(size/2+1,0.0f);
-        keyMode=settings.isKeysMode();
         clear();
     }
     void clear() noexcept
     {
-        pos=filled=fresh=0; hasSerial=false; valid=false; idle=0;
+        pos=filled=fresh=0; valid=false;
         for (auto& p:power) std::fill(p.begin(),p.end(),0.0f);
         for (auto& p:notePower) p.fill(0.0f);
     }
-    bool tick(Capture& capture, double rate, Settings settings={})
+    void push(const Capture::Frame& frame) noexcept
     {
-        const auto token=capture.requested(), stream=capture.streamId();
-        bool changed=false;
-        if (rate!=sampleRate || size!=settings.resolvedSize(rate) || keyMode!=settings.isKeysMode()) { configure(rate,settings); changed=true; }
-        if (token!=lastToken || stream!=lastStream)
-        { clear(); lastToken=token; lastStream=stream; changed=true; }
-        bool received=false;
-        capture.drain([&](const Capture::Frame& f)
-        {
-            if (!(token&1u) || f.request!=token || f.stream!=stream) return;
-            if ((!received && idle>6) || (hasSerial && f.serial!=nextSerial)) { clear(); changed=true; }
-            received=true;
-            hasSerial=true; nextSerial=f.serial+1u;
-            history[pos]=f; pos=(pos+1)&(size-1); filled=std::min(size,filled+1); ++fresh;
-        });
-        if (!(token&1u)) return changed;
-        // Long note-mode windows resolve bass notes. Bound its UI FFT refresh
-        // rate to avoid doing two large transforms on every display tick.
-        const size_t hop=keyMode ? std::max(size/8,static_cast<size_t>(std::max(1.0,rate)/6.0)) : size/16;
-        if (filled==size && fresh>=hop)
-        {
-            const float retain=settings.retention(static_cast<double>(fresh)/std::max(1.0,rate));
-            transform(0,retain); transform(1,retain); fresh=0; valid=true; idle=0; return true;
-        }
-        // If the host stops calling the processor, fade rather than displaying
-        // stale audio indefinitely. Clear partial history before restarting.
-        if (received) idle=0; else ++idle;
-        if (idle>6 && valid)
-        {
-            bool audible=false;
-            const float retain=settings.retention(1.0/30.0);
-            if (keyMode)
-            {
-                for (auto& p:notePower) for (auto& v:p) { v*=retain; audible|=v>1.0e-9f; }
-            }
-            else
-                for (auto& p:power) for (auto& v:p) { v*=retain; audible|=v>1.0e-9f; }
-            if (!audible) clear();
-            return true;
-        }
-        if (idle>6 && !valid) { pos=filled=fresh=0; hasSerial=false; idle=0; }
-        return changed;
+        history[pos]=frame; pos=(pos+1)&(size-1); filled=std::min(size,filled+1); ++fresh;
+    }
+    bool run(Settings settings,size_t hop) noexcept
+    {
+        if (!size || filled!=size || fresh==0 || (valid && fresh<hop)) return false;
+        const float retain=settings.retention(static_cast<double>(fresh)/std::max(1.0,sampleRate));
+        transform(0,retain); transform(1,retain); fresh=0; valid=true;
+        return true;
+    }
+    bool fade(float retain) noexcept
+    {
+        if (!valid) return false;
+        bool audible=false;
+        if (keyMode)
+            for (auto& p:notePower) for (auto& v:p) { v*=retain; audible|=v>1.0e-9f; }
+        else
+            for (auto& p:power) for (auto& v:p) { v*=retain; audible|=v>1.0e-9f; }
+        return audible;
     }
     bool available() const noexcept { return valid; }
     double binHz() const noexcept { return size?sampleRate/static_cast<double>(size):1.0; }
-    float binPower(int tap,size_t bin) const noexcept { return power[static_cast<size_t>(tap)][std::min(bin,size/2)]; }
+    float binPower(int tap,size_t bin) const noexcept
+    {
+        if (!size || tap<0 || tap>=2) return 0.0f;
+        return power[static_cast<size_t>(tap)][std::min(bin,size/2)];
+    }
     float noteLevel(int tap,int note) const noexcept
     {
         if (!valid || !keyMode || tap<0 || tap>=2 || note<0 || note>=static_cast<int>(notePower[0].size()))
@@ -215,9 +197,8 @@ private:
     std::array<std::array<float,noteCount>,2> notePower {};
     size_t size=0,pos=0,filled=0,fresh=0;
     double sampleRate=0;
-    uint32_t lastToken=0,lastStream=0,nextSerial=0;
-    bool hasSerial=false,valid=false,keyMode=false;
-    int idle=0;
+    bool valid=false,keyMode=false;
+    int firstNote=0,lastNote=143;
     static float safe(float x) noexcept { return std::isfinite(x)?std::clamp(x,-64.0f,64.0f):0.0f; }
     void collectNotes(int tap,float retain) noexcept
     {
@@ -227,11 +208,13 @@ private:
         // Use interpolated local peaks, rather than assigning each leaked
         // Hann bin to a separate note. In particular, a low single-frequency
         // tone should peak over its nearest piano key, not several neighbours.
-        for (size_t i=1;i+1<bins.size();++i)
+        const double low=std::max<double>(prismEq::minHz,prismEq::keyboard::frequency(firstNote-0.5));
+        const double high=std::min<double>(prismEq::maxHz,prismEq::keyboard::frequency(lastNote+0.5));
+        // Keep one bin of margin for sub-bin interpolation at octave boundaries.
+        const auto begin=static_cast<size_t>(std::max(1.0,std::floor(low/scale)-1.0));
+        const auto end=static_cast<size_t>(std::min(static_cast<double>(bins.size()-2),std::ceil(high/scale)+1.0));
+        for (size_t i=begin;i<=end;++i)
         {
-            const double centre=static_cast<double>(i)*scale;
-            if (centre>prismEq::maxHz+scale) break;
-            if (centre<prismEq::minHz-scale) continue;
             const float peak=bins[i];
             if (peak<1.0e-12f || peak<bins[i-1] || peak<=bins[i+1]) continue;
             const double left=std::log(std::max(static_cast<double>(bins[i-1]),1.0e-20));
@@ -242,6 +225,7 @@ private:
             const double hz=(static_cast<double>(i)+shift)*scale;
             if (hz<prismEq::minHz || hz>prismEq::maxHz) continue;
             const int note=prismEq::keyboard::nearest(hz);
+            if (note<firstNote || note>lastNote) continue;
             const float refined=static_cast<float>(std::exp(middle-0.25*(left-right)*shift));
             auto& target=peaks[static_cast<size_t>(note)];
             target=std::max(target,refined);
@@ -277,5 +261,99 @@ private:
         }
         if (keyMode) collectNotes(tap,retain);
     }
+};
+
+// One capture reader, with independent rolling windows in Keys mode.
+// The fixed-size modes retain their original single FFT. Keys uses the
+// longest window only for the deepest octave and much shorter windows for
+// higher notes; all windows receive the same timestamped stereo frames.
+class Analysis
+{
+public:
+    static constexpr float floorDb=AnalysisWindow::floorDb, ceilingDb=AnalysisWindow::ceilingDb;
+    void configure(double rate,Settings settings={})
+    {
+        sampleRate=rate;
+        size=settings.resolvedSize(rate);
+        keyMode=settings.isKeysMode();
+        if (keyMode)
+        {
+            windows[0].configure(rate,size,true,0,35);        // below C2
+            windows[1].configure(rate,size/2,true,36,47);     // C2–B2
+            windows[2].configure(rate,size/4,true,48,59);     // C3–B3
+            windows[3].configure(rate,size/8,true,60,143);    // C4 and up
+        }
+        else windows[0].configure(rate,size,false);
+        clear();
+    }
+    void clear() noexcept
+    {
+        hasSerial=false; idle=0;
+        for (size_t i=0;i<windowCount();++i) windows[i].clear();
+    }
+    bool tick(Capture& capture,double rate,Settings settings={})
+    {
+        const auto token=capture.requested(),stream=capture.streamId();
+        bool changed=false;
+        if (rate!=sampleRate || size!=settings.resolvedSize(rate) || keyMode!=settings.isKeysMode())
+        { configure(rate,settings); changed=true; }
+        if (token!=lastToken || stream!=lastStream)
+        { clear(); lastToken=token; lastStream=stream; changed=true; }
+        bool received=false;
+        capture.drain([&](const Capture::Frame& f)
+        {
+            if (!(token&1u) || f.request!=token || f.stream!=stream) return;
+            if ((!received && idle>6) || (hasSerial && f.serial!=nextSerial)) { clear(); changed=true; }
+            received=true; hasSerial=true; nextSerial=f.serial+1u;
+            for (size_t i=0;i<windowCount();++i) windows[i].push(f);
+        });
+        if (!(token&1u)) return changed;
+        bool transformed=false;
+        constexpr std::array<double,4> refreshHz{{6.0,10.0,15.0,30.0}};
+        for (size_t i=0;i<windowCount();++i)
+        {
+            const auto windowSize=size>>i;
+            const size_t hop=keyMode
+                ? std::max(windowSize/16,static_cast<size_t>(std::max(1.0,rate)/refreshHz[i]))
+                : size/16;
+            if (windows[i].run(settings,hop)) transformed=true;
+        }
+        if (transformed) { idle=0; return true; }
+        // Same discontinuity/transport-stop handling as the single FFT.
+        if (received) idle=0; else ++idle;
+        if (idle>6 && available())
+        {
+            bool audible=false;
+            const float retain=settings.retention(1.0/30.0);
+            for (size_t i=0;i<windowCount();++i) audible|=windows[i].fade(retain);
+            if (!audible) clear();
+            return true;
+        }
+        if (idle>6 && !available()) clear();
+        return changed;
+    }
+    bool available() const noexcept
+    {
+        for (size_t i=0;i<windowCount();++i) if (windows[i].available()) return true;
+        return false;
+    }
+    double binHz() const noexcept { return windows[0].binHz(); }
+    float binPower(int tap,size_t bin) const noexcept { return windows[0].binPower(tap,bin); }
+    float level(int tap,double hz,double low,double high) const noexcept
+    { return windows[0].level(tap,hz,low,high); }
+    float noteLevel(int tap,int note) const noexcept
+    {
+        if (!keyMode || note<0 || note>=144) return floorDb;
+        const size_t index=note<36?0u:note<48?1u:note<60?2u:3u;
+        return windows[index].noteLevel(tap,note);
+    }
+private:
+    std::array<AnalysisWindow,4> windows;
+    size_t size=0;
+    double sampleRate=0;
+    uint32_t lastToken=0,lastStream=0,nextSerial=0;
+    bool hasSerial=false,keyMode=false;
+    int idle=0;
+    size_t windowCount() const noexcept { return keyMode?windows.size():1u; }
 };
 }

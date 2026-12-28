@@ -356,6 +356,14 @@ public:
             const auto label = hz >= 1000.f ? juce::String(hz / 1000.f, 0)+"k" : juce::String(hz,0);
             g.drawText(label, juce::roundToInt(x)-17, juce::roundToInt(area.getBottom())+2, 34, 12, juce::Justification::centred);
         }
+        // Use the keyboard's exact equal-temperament x-coordinate for
+        // middle C, in the existing frequency-label row below the keys.
+        if (visible(PrismAudioProcessor::keyboard))
+        {
+            const float middleCX=area.getX()+prismEq::keyboard::edge(60.0)*area.getWidth();
+            g.setColour(text);
+            g.drawText("C4",juce::roundToInt(middleCX)-12,juce::roundToInt(area.getBottom())+2,24,12,juce::Justification::centred);
+        }
         for (int db = static_cast<int>(prismEq::minGain); db <= static_cast<int>(prismEq::maxGain); db += 6)
         {
             const float y = yFor(static_cast<float>(db));
