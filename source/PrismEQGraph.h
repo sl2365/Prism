@@ -177,6 +177,7 @@ public:
         {
             const auto& p = points[i];
             Snapshot next {read(p.created) >= 0.5f, read(p.bypass) >= 0.5f, read(p.frequency), read(p.gain), read(p.q), killed[i], prismEq::filterType(juce::roundToInt(read(p.type))), read(p.slope), prismEq::channelMode(juce::roundToInt(read(p.channel)))};
+            if(next.created) if(const auto v=processor.getSequencerAnimatedNormalised(processor.pointId(static_cast<int>(i),"Bypass"))) next.bypass=*v>=0.5f;
             next.tilt=read(p.tilt);
             next.killLow=read(p.killLow); next.killHigh=read(p.killHigh);next.killSlope=juce::roundToInt(read(p.killSlope));
             // A standalone Kill filter rejects continuously, but only an effective
@@ -889,7 +890,7 @@ private:
             const auto id=juce::String(globalIds[i]);
             auto* param=processor.parameters.getParameter(id);
             const int bank=processor.assignedSequencerBank(prismfx::sequencer::targetChoiceForParameter(id));
-            globalLabels[i].setTargetAppearance(bank>=0,processor.sequencerColour(bank>=0?bank:0));
+            globalLabels[i].setTargetAppearance(bank>=0||processor.isEnvelopeTargetAssigned(prismfx::sequencer::targetChoiceForParameter(id)),bank>=0?processor.sequencerColour(bank):processor.envelopeColour());
             auto& props=globalSliders[i].getProperties();
             if(const auto animated=processor.getSequencerAnimatedNormalised(id))
             {
@@ -914,7 +915,7 @@ private:
         invertMode.setToggleState(toggle,juce::dontSendNotification);
         invertButton.setToggleState(inverted,juce::dontSendNotification);
         const int invertBank=processor.assignedSequencerBank(prismfx::sequencer::killInvertTargetChoice);
-        invertDrag.setTargetAppearance(invertBank>=0,processor.sequencerColour(invertBank>=0?invertBank:0));
+        invertDrag.setTargetAppearance(invertBank>=0||processor.isEnvelopeTargetAssigned(prismfx::sequencer::killInvertTargetChoice),invertBank>=0?processor.sequencerColour(invertBank):processor.envelopeColour());
         std::array<int, prismEq::killCount> assignments {};
         std::array<bool, prismEq::killCount> enabled {};
         assignedKillPoints.fill(false);
@@ -940,7 +941,7 @@ private:
             const auto help=valid ? " | Reject Point " + juce::String(a) + "'s frequency region; right-click to assign." : " | Assign an EQ point.";
             k.button.setTooltip("KILL " + juce::String(i+1) + help);
             const int bank = processor.assignedSequencerBank(prismfx::sequencer::killTargetChoice(i));
-            k.drag.setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
+            k.drag.setTargetAppearance(bank>=0||processor.isEnvelopeTargetAssigned(prismfx::sequencer::killTargetChoice(i)),bank>=0?processor.sequencerColour(bank):processor.envelopeColour());
         }
         return prismEq::killMask(assignments,enabled);
     }
@@ -1347,12 +1348,19 @@ private:
             processor.clearMidiLearn(processor.pointId(index, field));
         // Clear all target slots belonging to the deleted point before recycling its ID.
         const int first = prismfx::sequencer::pointTargetChoice(index, 0);
+        for (int slot=0;slot<prismfx::envelope::slotCount;++slot)
+        {
+            auto* destination=processor.parameters.getParameter(prismfx::sequencer::envTargetId(slot));
+            const int assigned=juce::roundToInt(read(destination));
+            if((assigned>=first&&assigned<first+3)||assigned==prismfx::sequencer::tiltTargetChoice(index)||assigned==prismfx::sequencer::slopeTargetChoice(index)||assigned==prismfx::sequencer::killBoundaryTargetChoice(index,0)||assigned==prismfx::sequencer::killBoundaryTargetChoice(index,1)||assigned==prismfx::sequencer::firstPointBypassTargetChoice+index)
+                processor.removeEnvelopeTarget(slot);
+        }
         for (int bank = 0; bank < prismfx::sequencer::bankCount; ++bank)
         for (int slot = 0; slot < prismfx::sequencer::targetSlotCount; ++slot)
         {
             auto* choice = processor.parameters.getParameter(prismfx::sequencer::targetParameterId(slot, bank));
             const int assigned = juce::roundToInt(read(choice));
-            if ((assigned >= first && assigned < first + 3) || assigned==prismfx::sequencer::tiltTargetChoice(index) || assigned==prismfx::sequencer::slopeTargetChoice(index) || assigned==prismfx::sequencer::killBoundaryTargetChoice(index,0) || assigned==prismfx::sequencer::killBoundaryTargetChoice(index,1))
+            if ((assigned >= first && assigned < first + 3) || assigned==prismfx::sequencer::tiltTargetChoice(index) || assigned==prismfx::sequencer::slopeTargetChoice(index) || assigned==prismfx::sequencer::killBoundaryTargetChoice(index,0) || assigned==prismfx::sequencer::killBoundaryTargetChoice(index,1) || assigned==prismfx::sequencer::firstPointBypassTargetChoice+index)
             {
                 write(choice, 0.0f);
                 write(processor.parameters.getParameter(prismfx::sequencer::targetEnabledParameterId(slot, bank)), 1.0f);

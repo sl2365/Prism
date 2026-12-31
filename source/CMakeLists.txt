@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(Prism VERSION 1.24.1 LANGUAGES C CXX)
+project(Prism VERSION 1.24.2 LANGUAGES C CXX)
 
 set(JUCE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../_Tools/JUCE/_9.0.4")
 if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
@@ -39,7 +39,7 @@ target_sources(Prism PRIVATE
     PluginProcessor.cpp PluginProcessor.h PresetStateCompatibility.h PrismEQ.h PrismKillBands.h PrismKillRangeEdit.h PrismDynamicEQ.h PrismTransientEQ.h PrismAutoGain.h PrismBandSolo.h PrismEQGraph.h PrismDisplayLayout.h PrismEQPointPanel.h PrismDetentedSlider.h CentreDetent.h PrismSteppedComboBox.h PrismParameterDragLabel.h PrismPianoKeyboard.h PrismSpectrum.h
     PluginEditor.cpp PluginEditor.h MidiLearnIcon.h InterfaceStateLogic.h SharedHeaderLayout.h
     ThemePalette.h SharedThemeStore.h ThemeBackdrop.h ComponentThemeEditor.h
-    PrismSequencer.h)
+    PrismSequencer.h PrismEnvelope.h SequencerTrigger.h SmoothKnobTravel.h SortedChoiceAttachment.h CompactRadioStyle.h SequencerTargetOwnership.h)
 target_compile_features(Prism PRIVATE cxx_std_17)
 target_compile_definitions(Prism PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(Prism PRIVATE juce::juce_audio_utils PrismResources

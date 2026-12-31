@@ -172,6 +172,7 @@ public:
             knob.getProperties().set("midiLearnId", id);
             knob.setColour(juce::Slider::rotarySliderFillColourId, pointColour);
             attachments[i] = std::make_unique<SliderAttachment>(processor.parameters, id, knob);
+            if(auto* parameter=processor.parameters.getParameter(id)) knob.configureSmoothTravel(*parameter);
             knob.configureBipolarDetent();
             knob.textFromValueFunction = [i](double value)
             {
@@ -202,6 +203,7 @@ public:
             knob.getProperties().set("midiLearnId",id);
             knob.setColour(juce::Slider::rotarySliderFillColourId,pointColour);
             dynamicAttachments[i]=std::make_unique<SliderAttachment>(processor.parameters,id,knob);
+            if(auto* parameter=processor.parameters.getParameter(id)) knob.configureSmoothTravel(*parameter);
             knob.configureBipolarDetent();
             knob.textFromValueFunction=[i](double value) { return juce::String(value==0.0?0.0:value,1)+(i<2?" dB":" ms"); };
             knob.valueFromTextFunction=[](const juce::String& text) { return text.getDoubleValue(); };
@@ -212,6 +214,7 @@ public:
             knob.onSavedStateReset=[this,i,id] { if (const auto saved=processor.getSavedParameterValue(id)) { dynamicKnobs[i].setValue(*saved,juce::sendNotificationSync); return true; } return false; };
         }
         power.getProperties().set("midiLearnId", processor.pointId(index, "Bypass"));
+        power.getProperties().set("envDragId",processor.pointId(index,"Bypass"));
         const auto typeId = processor.pointId(index,"Type");
         typeBox.getProperties().set("midiLearnId",typeId);
         typeAttachment = std::make_unique<dca::SortedChoiceAttachment>(*processor.parameters.getParameter(typeId),typeBox);
@@ -220,6 +223,7 @@ public:
             auto& knob=killKnobs[i]; const auto id=processor.pointId(index,killFields[i]);
             knob.getProperties().set("midiLearnId",id); knob.setColour(juce::Slider::rotarySliderFillColourId,pointColour);
             killAttachments[i]=std::make_unique<SliderAttachment>(processor.parameters,id,knob);
+            if(auto* parameter=processor.parameters.getParameter(id)) knob.configureSmoothTravel(*parameter);
             knob.configureBipolarDetent();
             knob.textFromValueFunction=[i](double value) { if (i==0 && value<=prismEq::minHz) return juce::String("DC"); if (i==1 && value>=prismEq::maxHz) return juce::String("Nyquist"); return juce::String(value,1)+" Hz"; };
             knob.valueFromTextFunction=[i](const juce::String& text) { if (i==0 && text.equalsIgnoreCase("DC")) return static_cast<double>(prismEq::minHz); if (i==1 && text.equalsIgnoreCase("Nyquist")) return static_cast<double>(prismEq::maxHz); return text.getDoubleValue(); };
@@ -251,24 +255,28 @@ public:
         {
             const int choice = field==4 ? prismfx::sequencer::slopeTargetChoice(bound) : field==3 ? prismfx::sequencer::tiltTargetChoice(bound) : prismfx::sequencer::pointTargetChoice(bound, field);
             const int bank = processor.assignedSequencerBank(choice);
-            labels[static_cast<size_t>(field)].setTargetAppearance(bank >= 0, processor.sequencerColour(bank >= 0 ? bank : 0));
-            if(field==4)
+            labels[static_cast<size_t>(field)].setTargetAppearance(bank>=0||processor.isEnvelopeTargetAssigned(choice),bank>=0?processor.sequencerColour(bank):processor.envelopeColour());
+            auto& knob=knobs[static_cast<size_t>(field)];
+            auto& props=knob.getProperties();
+            const auto id=processor.pointId(bound,fields[static_cast<size_t>(field)]);
+            if(const auto value=processor.getSequencerAnimatedNormalised(choice))
             {
-                auto& props=knobs[4].getProperties();
-                if(const auto v=processor.getSequencerAnimatedNormalised(processor.pointId(bound,"Slope")))
-                { if(!props.contains("animatedNormalised") || std::abs(static_cast<float>(props["animatedNormalised"])-*v)>0.0001f) {props.set("animatedNormalised",*v);knobs[4].repaint();} }
-                else if(props.contains("animatedNormalised")){props.remove("animatedNormalised");knobs[4].repaint();}
+                const auto pos=knob.animationPosition(processor.parameters.getParameter(id),*value);
+                if(!props.contains("animatedNormalised") || std::abs(static_cast<float>(props["animatedNormalised"])-pos)>0.0001f)
+                { props.set("animatedNormalised",pos); knob.repaint(); }
             }
+            else if(props.contains("animatedNormalised")) { props.remove("animatedNormalised"); knob.repaint(); }
         }
         for (size_t i=0;i<killLabels.size();++i)
         {
             const int bank=processor.assignedSequencerBank(prismfx::sequencer::killBoundaryTargetChoice(bound,static_cast<int>(i)));
-            killLabels[i].setTargetAppearance(bank>=0,processor.sequencerColour(bank>=0?bank:0));
+            killLabels[i].setTargetAppearance(bank>=0||processor.isEnvelopeTargetAssigned(prismfx::sequencer::killBoundaryTargetChoice(bound,static_cast<int>(i))),bank>=0?processor.sequencerColour(bank):processor.envelopeColour());
             auto& props=killKnobs[i].getProperties();
             if (const auto v=processor.getSequencerAnimatedNormalised(processor.pointId(bound,killFields[i])))
             {
-                if (!props.contains("animatedNormalised") || std::abs(static_cast<float>(props["animatedNormalised"])-*v)>0.0001f)
-                { props.set("animatedNormalised",*v); killKnobs[i].repaint(); }
+                const auto pos=killKnobs[i].animationPosition(processor.parameters.getParameter(processor.pointId(bound,killFields[i])),*v);
+                if (!props.contains("animatedNormalised") || std::abs(static_cast<float>(props["animatedNormalised"])-pos)>0.0001f)
+                { props.set("animatedNormalised",pos); killKnobs[i].repaint(); }
             }
             else if (props.contains("animatedNormalised")) { props.remove("animatedNormalised"); killKnobs[i].repaint(); }
         }
@@ -309,7 +317,18 @@ public:
     }
     void setBypassed(bool bypassed)
     {
-        power.setToggleState(!bypassed, juce::dontSendNotification);
+        // Toggle state stays editable; only the painted LED follows modulation.
+        if(bound>=0)
+        {
+            const auto id=processor.pointId(bound,"Bypass");
+            if(auto* param=processor.parameters.getParameter(id)) power.setToggleState(param->getValue()<0.5f,juce::dontSendNotification);
+            const auto value=processor.getSequencerAnimatedNormalised(id);
+            const juce::var display=value.has_value()?juce::var(*value<0.5f):juce::var();
+            auto& props=power.getProperties();
+            if(display.isVoid()) { if(props.contains("animatedToggleState")) { props.remove("animatedToggleState"); power.repaint(); } }
+            else if(!props.contains("animatedToggleState")||props["animatedToggleState"]!=display) { props.set("animatedToggleState",display);power.repaint(); }
+        }
+        else power.setToggleState(!bypassed,juce::dontSendNotification);
     }
     // Resolve the outer control before its native text editor or label.
     juce::String helpForComponent(juce::Component* component)

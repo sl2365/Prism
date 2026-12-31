@@ -12,6 +12,15 @@
 
 namespace
 {
+float onePoleCoefficient(float cutoffHz, double sampleRate) noexcept
+{
+    const auto safeRate = juce::jmax(1.0, sampleRate);
+    const auto safeCutoff = juce::jlimit(
+        1.0f, static_cast<float>(safeRate * 0.45), cutoffHz);
+    return std::exp(-juce::MathConstants<float>::twoPi * safeCutoff
+                    / static_cast<float>(safeRate));
+}
+
 namespace ParameterIds
 {
 constexpr auto mix = "mix";
@@ -31,6 +40,7 @@ PrismAudioProcessor::PrismAudioProcessor()
       parameters(*this, nullptr, "PrismParameters", createParameterLayout())
 {
     bindParameterPointers();
+    for (auto& point : envHistory) point.store(0, std::memory_order_relaxed);
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     for (auto& value : dynamicOffsets) value.store(0.0f, std::memory_order_relaxed);
     for (auto& value : timingWeights) value.store(1.0f, std::memory_order_relaxed);
@@ -99,6 +109,7 @@ void PrismAudioProcessor::saveDefaultZoom() const
 
 void PrismAudioProcessor::stripInstanceProperties(juce::ValueTree& state)
 {
+    state.removeProperty("editorLowerPanelState",nullptr);
     // Presets never carry instance-only UI state, even if externally edited.
     state.removeProperty("graphDisplay", nullptr);
     for (const auto* key : {"spectrumBlockSize","spectrumAverageMs","spectrumAntiAlias"})
@@ -226,7 +237,10 @@ void PrismAudioProcessor::dispatchMidiValue(const juce::String& id, int value)
     }
     if (auto* p = parameters.getParameter(id))
     {
-        const auto snapped = p->convertTo0to1(p->convertFrom0to1(static_cast<float>(value) / 127.0f));
+        const std::array<int,5> directions {0,1,2,4,5};
+        const auto snapped = base=="sequencerDirection"
+            ? p->convertTo0to1(static_cast<float>(directions[static_cast<size_t>(dca::interfaceState::ccIndex(value,5))]))
+            : p->convertTo0to1(p->convertFrom0to1(static_cast<float>(value) / 127.0f));
         if (p->getValue() != snapped) p->setValueNotifyingHost(snapped);
     }
 }
@@ -622,13 +636,34 @@ juce::Result PrismAudioProcessor::completeCompatibleState(juce::ValueTree& state
         {
             if (schema == stateSchemaVersion) return static_cast<int>(targets.size());
             // v1.23.11: exact prefix of the current catalogue, before Gate ATT/REL.
+            if (schema == 21) return 145;
             if (schema == 20) return 143;
             if (schema == 19) return 127; // Verified exact prefix before continuous slope targets.
             return -1; // Unverified catalogues restore stable parameter IDs only.
         },
         isTargetAssignmentId, targetParameterId, juce::Identifier("instanceZoom"), hostState);
+    if (result.failed()) return result;
+    // Legacy choice 3 stays reserved for old host automation. In saved states
+    // migrate it to Forward + Played so the visible Direction list has no Played.
+    for (int bank=0; bank<bankCount; ++bank)
+    {
+        juce::ValueTree dir, mode;
+        for (int i=0; i<state.getNumChildren(); ++i)
+        {
+            auto child=state.getChild(i);
+            const auto id=child.getProperty("id").toString();
+            if(id==bankId("sequencerDirection",bank)) dir=child;
+            if(id==bankId("sequencerDirectionMode",bank)) mode=child;
+        }
+        if(dir.isValid() && mode.isValid() && static_cast<int>(dir.getProperty("value"))==3)
+        {
+            dir.setProperty("value",0,nullptr);
+            if(static_cast<int>(mode.getProperty("value"))==0) mode.setProperty("value",3,nullptr);
+        }
+    }
     if (result.wasOk() && hostState)
     {
+        if (spectrumState.hasProperty("editorLowerPanelState")) state.setProperty("editorLowerPanelState",spectrumState.getProperty("editorLowerPanelState"),nullptr);
         if (hadGraph) state.setProperty("graphDisplay", graph, nullptr);
         if (hadKillMode) state.setProperty("killToggleMode", killMode, nullptr);
         for (const auto* key : {"spectrumBlockSize","spectrumAverageMs","spectrumAntiAlias"})
@@ -843,8 +878,11 @@ PrismAudioProcessor::createParameterLayout()
             bankName + " Range Link", false));
         layout.push_back(std::make_unique<APC>(
             juce::ParameterID(prismfx::sequencer::bankId("sequencerDirection", bank), 1), bankName + " Direction",
-            juce::StringArray { "Forward", "Bounce", "Reverse", "Played", "Random", "Once" },
+            juce::StringArray { "Forward", "Bounce", "Reverse", "Played (Legacy)", "Random", "Once" },
             0));
+        layout.push_back(std::make_unique<APC>(
+            juce::ParameterID(prismfx::sequencer::bankId("sequencerDirectionMode", bank), 1), bankName + " Direction Mode",
+            juce::StringArray { "Normal", "Env Played", "Env Step", "Played", "Step" }, 0));
         layout.push_back(std::make_unique<APB>(
             juce::ParameterID(prismfx::sequencer::bankId("sequencerBipolar", bank), 1), bankName + " Bipolar", false));
         layout.push_back(std::make_unique<APB>(
@@ -927,8 +965,46 @@ PrismAudioProcessor::createParameterLayout()
     for (const auto* id : { "sequencerGateAttack", "sequencerGateRelease" })
         layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1),
             juce::String(id) == "sequencerGateAttack" ? "Gate Attack" : "Gate Release",
-            juce::NormalisableRange<float>(1.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
+            juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 2.0f, gateTimeAttributes));
 
+    // Envelope follower is independent of the three sequencer banks and Gate.
+    const auto envFloat = [&](const char* id, const char* name, float lo, float hi, float interval, float def,
+                              const char* unit, int decimals, bool skew)
+    {
+        auto range = juce::NormalisableRange<float>(lo, hi, interval);
+        if (skew) range.setSkewForCentre(std::sqrt(lo * hi));
+        const juce::String suffix(unit);
+        auto attrs = juce::AudioParameterFloatAttributes().withLabel(suffix)
+            .withStringFromValueFunction([suffix, decimals](float v, int) { return juce::String(v, v==0.0f?0:decimals) + suffix; })
+            .withValueFromStringFunction([](const juce::String& text) { return text.getFloatValue(); });
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(id, 1), name, range, def, attrs));
+    };
+    envFloat("envSensitivity", "Envelope Sensitivity", -24, 24, 0.1f, 0, " dB", 1, false);
+    envFloat("envAttack", "Envelope Attack", 1, 500, 0.1f, 10, " ms", 1, true);
+    envFloat("envRelease", "Envelope Release", 1, 2000, 0.1f, 80, " ms", 1, true);
+    envFloat("envHP", "Envelope Detection HP", 20, 20000, 1, 20, " Hz", 0, true);
+    envFloat("envLP", "Envelope Detection LP", 20, 20000, 1, 20000, " Hz", 0, true);
+    envFloat("envDepth", "Envelope Depth", -100, 100, 0.1f, 100, "%", 1, false);
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envEnabled", 1), "Envelope On", false));
+    layout.push_back(std::make_unique<APB>(juce::ParameterID("envExternal", 1), "Envelope External", false));
+    juce::StringArray envTargetNames { "None" };
+    for (int choice = 1; choice <= static_cast<int>(prismfx::sequencer::targets.size()); ++choice)
+        envTargetNames.add(prismfx::sequencer::targetName(choice));
+    for (int slot = 0; slot < prismfx::envelope::slotCount; ++slot)
+    {
+        using namespace prismfx::sequencer;
+        layout.push_back(std::make_unique<APC>(juce::ParameterID(envTargetId(slot), 1),
+            "Envelope Target " + juce::String(slot+1), envTargetNames, 0,
+            juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+        layout.push_back(std::make_unique<APB>(juce::ParameterID(envTargetEnabledId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Enabled", true));
+        layout.push_back(std::make_unique<APF>(juce::ParameterID(envTargetDepthId(slot), 1),
+            "Envelope Target " + juce::String(slot+1) + " Depth",
+            juce::NormalisableRange<float>(0, 1, 0.0005f), 1.0f,
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction([](float v, int) { return juce::String(v*200.0f-100.0f, v==0.5f?0:1)+"%"; })
+                .withValueFromStringFunction([](const juce::String& v) { return (v.getFloatValue()+100.0f)/200.0f; })));
+    }
     return { layout.begin(), layout.end() };
 }
 
@@ -969,6 +1045,7 @@ void PrismAudioProcessor::bindParameterPointers()
         bankRaw.sequencerStart = bind(prismfx::sequencer::bankId("sequencerStart", bank));
         bankRaw.sequencerEnd = bind(prismfx::sequencer::bankId("sequencerEnd", bank));
         bankRaw.sequencerDirection = bind(prismfx::sequencer::bankId("sequencerDirection", bank));
+        bankRaw.sequencerDirectionMode = bind(prismfx::sequencer::bankId("sequencerDirectionMode", bank));
         bankRaw.sequencerBipolar = bind(prismfx::sequencer::bankId("sequencerBipolar", bank));
         bankRaw.sequencerUnipolarNegative = bind(prismfx::sequencer::bankId("sequencerUnipolarNegative", bank));
         bankRaw.sequencerAttack = bind(prismfx::sequencer::bankId("sequencerAttack", bank));
@@ -1001,9 +1078,40 @@ void PrismAudioProcessor::bindParameterPointers()
     raw.sequencerGateMode = bind("sequencerGateMode");
     for (int step = 0; step < prismfx::sequencer::stepCount; ++step)
         raw.sequencerGateSteps[static_cast<size_t>(step)] = bind(prismfx::sequencer::gateStepParameterId(step));
+    const std::array<const char*, 8> envIds { "envSensitivity","envAttack","envRelease","envHP","envLP","envDepth","envEnabled","envExternal" };
+    for (size_t i=0; i<envIds.size(); ++i) envControls[i] = bind(envIds[i]);
+    for (int i=0; i<prismfx::envelope::slotCount; ++i)
+    {
+        envChoices[static_cast<size_t>(i)] = bind(prismfx::sequencer::envTargetId(i));
+        envDepths[static_cast<size_t>(i)] = bind(prismfx::sequencer::envTargetDepthId(i));
+        envEnabledSlots[static_cast<size_t>(i)] = bind(prismfx::sequencer::envTargetEnabledId(i));
+    }
     for (size_t target = 0; target < prismfx::sequencer::targets.size(); ++target)
-        sequencerTargetParameters[target] = parameters.getParameter(
-            prismfx::sequencer::targets[target].parameterId);
+    {
+        const auto& info = prismfx::sequencer::targets[target];
+        auto* parameter = parameters.getParameter(info.parameterId);
+        sequencerTargetParameters[target] = parameter;
+        using Response = prismfx::sequencer::TargetResponse;
+        const bool mirrored = info.response == Response::mirrored ||
+            (info.response == Response::automatic &&
+                (dynamic_cast<juce::AudioParameterBool*>(parameter) != nullptr ||
+                 dynamic_cast<juce::AudioParameterChoice*>(parameter) != nullptr));
+        // Cache the legal number of states once, outside the audio callback.
+        // Explicit float-backed radio selectors have a linear integer range.
+        if (mirrored && parameter != nullptr)
+        {
+            if (dynamic_cast<juce::AudioParameterBool*>(parameter) != nullptr)
+                sequencerSelectorChoiceCounts[target] = 2;
+            else if (dynamic_cast<juce::AudioParameterChoice*>(parameter) != nullptr)
+                sequencerSelectorChoiceCounts[target] = parameter->getNumSteps();
+            else
+            {
+                const auto& range = parameter->getNormalisableRange();
+                sequencerSelectorChoiceCounts[target] = range.interval > 0.0f
+                    ? juce::jmax(1, juce::roundToInt((range.end-range.start)/range.interval)+1) : 0;
+            }
+        }
+    }
 }
 
 float PrismAudioProcessor::load(const std::atomic<float>* value) noexcept
@@ -1050,7 +1158,25 @@ bool PrismAudioProcessor::validateSequencerTargetState(const juce::ValueTree& st
             }
             if (matches != 1) return false;
         }
-    return layout.valid();
+    if (!layout.valid()) return false;
+    std::array<bool, targets.size()+1> envOwned {};
+    for (int slot=0; slot<prismfx::envelope::slotCount; ++slot)
+    {
+        int matches=0;
+        for (int i=0; i<state.getNumChildren(); ++i)
+        {
+            const auto field=state.getChild(i);
+            if (field.getProperty("id").toString()!=envTargetId(slot)) continue;
+            double value=0;
+            if (++matches != 1 || !dca::presetState::number(field.getProperty("value"), value)
+                || value<0 || value>static_cast<double>(targets.size()) || std::floor(value)!=value) return false;
+            const int choice=static_cast<int>(value);
+            if (choice!=0 && (!isEnvelopeDestination(choice) || envOwned[static_cast<size_t>(choice)])) return false;
+            envOwned[static_cast<size_t>(choice)]=true;
+        }
+        if (matches != 1) return false;
+    }
+    return true;
 }
 
 int PrismAudioProcessor::assignedSequencerBank(int targetChoice) const noexcept
@@ -1150,6 +1276,67 @@ void PrismAudioProcessor::randomiseSequencerTargets(int bank)
     updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
 }
 
+PrismAudioProcessor::TargetHighlights PrismAudioProcessor::getTargetHighlights() const noexcept
+{
+    using namespace prismfx::sequencer;
+    TargetHighlights result;
+    result.sequencerOwners = sequencerTargetLayout().owners();
+    for (auto* target : envChoices)
+    {
+        const auto choice = juce::roundToInt(load(target));
+        if (isEnvelopeDestination(choice))
+            result.envelopeOwners[static_cast<size_t>(canonicalTargetChoice(choice))] = true;
+    }
+    return result;
+}
+
+bool PrismAudioProcessor::isEnvelopeTargetAssigned(int choice) const noexcept
+{
+    using namespace prismfx::sequencer;
+    if (!isEnvelopeDestination(choice)) return false;
+    const int canonical=canonicalTargetChoice(choice);
+    for (auto* target : envChoices)
+        if (canonicalTargetChoice(juce::roundToInt(load(target)))==canonical) return true;
+    return false;
+}
+
+bool PrismAudioProcessor::addEnvelopeTarget(int choice)
+{
+    using namespace prismfx::sequencer;
+    const juce::ScopedLock lock(midiStateLock);
+    if (!isEnvelopeDestination(choice) || isEnvelopeTargetAssigned(choice)) return false;
+    for (int slot=0;slot<prismfx::envelope::slotCount;++slot)
+        if (load(envChoices[static_cast<size_t>(slot)])==0)
+        {
+            setSequencerTargetValue(envTargetDepthId(slot),1);
+            setSequencerTargetValue(envTargetEnabledId(slot),1);
+            setSequencerTargetValue(envTargetId(slot),static_cast<float>(choice));
+            updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+            return true;
+        }
+    return false;
+}
+
+void PrismAudioProcessor::removeEnvelopeTarget(int slot)
+{
+    if (slot<0 || slot>=prismfx::envelope::slotCount) return;
+    {
+        const juce::ScopedLock lock(midiStateLock);
+        setSequencerTargetValue(prismfx::sequencer::envTargetId(slot),0);
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+std::array<std::uint32_t, prismfx::envelope::historySize> PrismAudioProcessor::envelopeDisplay() const noexcept
+{
+    std::array<std::uint32_t, prismfx::envelope::historySize> result {};
+    if (!isEnvelopeEffective()) return result;
+    auto write=envHistoryWrite.load(std::memory_order_acquire);
+    for (size_t i=0;i<result.size();++i)
+        result[i]=envHistory[(write+i)%result.size()].load(std::memory_order_relaxed);
+    return result;
+}
+
 bool PrismAudioProcessor::isSequencerTargetAssigned(int targetChoice) const noexcept
 { return assignedSequencerBank(targetChoice) >= 0; }
 float PrismAudioProcessor::applySequencerFrames(int targetChoice, float baseValue,
@@ -1158,22 +1345,50 @@ float PrismAudioProcessor::applySequencerFrames(int targetChoice, float baseValu
     if (targetChoice <= 0 || targetChoice > static_cast<int>(sequencerTargetParameters.size())) return baseValue;
     auto* parameter = sequencerTargetParameters[static_cast<size_t>(targetChoice - 1)];
     if (parameter == nullptr) return baseValue;
+    const int frameChoice = prismfx::sequencer::canonicalTargetChoice(targetChoice);
     bool assigned = false;
-    for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(targetChoice)].assigned;
+    for (const auto& frame : frames) assigned = assigned || frame[static_cast<size_t>(frameChoice)].assigned;
     auto& animated = sequencerAnimatedNormalised[static_cast<size_t>(targetChoice - 1)];
-    if (!assigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
+    const float envAmount = envAmounts[static_cast<size_t>(frameChoice)];
+    const bool envAssigned = envAmount != 0.0f;
+    if (!assigned && !envAssigned) { animated.store(-1.0f, std::memory_order_relaxed); return baseValue; }
     const float base = juce::jlimit(0.0f, 1.0f, parameter->convertTo0to1(baseValue));
-    const float value = prismfx::sequencer::combineModulation(base, frames, targetChoice);
-    animated.store(value, std::memory_order_relaxed);
-    return parameter->convertFrom0to1(value);
+    const int selectorChoiceCount = sequencerSelectorChoiceCounts[static_cast<size_t>(targetChoice - 1)];
+    const bool inversePower = targetChoice==prismfx::sequencer::bypassTargetChoice || targetChoice>=prismfx::sequencer::firstPointBypassTargetChoice;
+    float value = inversePower
+        ? 1.0f-prismfx::sequencer::combineModulation(1.0f-base,frames,frameChoice,2)
+        : prismfx::sequencer::combineModulation(base, frames, frameChoice, selectorChoiceCount);
+    if (envAssigned)
+    {
+        if (selectorChoiceCount == 0)
+            value = prismfx::envelope::modulate(value,envBlockLevel,envAmount);
+        else if (std::abs(envAmount)>=0.5f)
+        {
+            const bool on=(envBlockLevel>=0.5f)==(envAmount>0.0f);
+            value=(on != inversePower) ? 1.0f : 0.0f;
+        }
+    }
+    const float actual = parameter->convertFrom0to1(value);
+    animated.store(selectorChoiceCount > 0 ? parameter->convertTo0to1(actual) : value, std::memory_order_relaxed);
+    return actual;
 }
 std::optional<float> PrismAudioProcessor::getSequencerAnimatedNormalised(const juce::String& parameterId) const noexcept
 {
-    const int choice = prismfx::sequencer::targetChoiceForParameter(parameterId);
-    if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())
-        || load(masterSequencerEnabled) < 0.5f || !isSequencerTargetAssigned(choice)) return std::nullopt;
+    return getSequencerAnimatedNormalised(prismfx::sequencer::targetChoiceForParameter(parameterId));
+}
+
+std::optional<float> PrismAudioProcessor::getSequencerAnimatedNormalised(int choice) const noexcept
+{
+    if (choice <= 0 || choice > static_cast<int>(sequencerAnimatedNormalised.size())) return std::nullopt;
+    // Most controls are not modulated. Avoid ownership scans for those
+    // whose audio-thread animation snapshot is already inactive.
     const float value = sequencerAnimatedNormalised[static_cast<size_t>(choice - 1)].load(std::memory_order_relaxed);
     if (!std::isfinite(value) || value < 0.0f) return std::nullopt;
+    if ((!(load(masterSequencerEnabled) >= 0.5f && isSequencerTargetAssigned(choice))
+            && !(isEnvelopeEffective() && isEnvelopeTargetAssigned(choice)))
+        || lastCallbackWasBypassed.load(std::memory_order_relaxed)) return std::nullopt;
+    const auto lastCallback = lastProcessBlockMs.load(std::memory_order_relaxed);
+    if (lastCallback == 0 || juce::Time::getMillisecondCounter() - lastCallback > 250u) return std::nullopt;
     return juce::jlimit(0.0f, 1.0f, value);
 }
 
@@ -1187,6 +1402,22 @@ bool PrismAudioProcessor::isBusesLayoutSupported(
         && input == output
         && (output == juce::AudioChannelSet::mono()
             || output == juce::AudioChannelSet::stereo());
+}
+
+void PrismAudioProcessor::resetEnvelopeState() noexcept
+{
+    envDetector.reset();
+    envTriggerEdges.reset();
+    envCoefficientSettings.fill(-1000.0f);
+    envAmounts.fill(0);
+    envBlockLevel=0;
+    envWasActive=false;
+    envEffective.store(false,std::memory_order_relaxed);
+    envExternalSelected.store(load(envControls[7])>=0.5f,std::memory_order_relaxed);
+    envHistoryCounter=0;
+    envDetectedPeak=0;
+    for(auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+    envHistoryWrite.store(0,std::memory_order_release);
 }
 
 void PrismAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -1204,7 +1435,7 @@ void PrismAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     bandSolo.prepare(currentSampleRate);
     autoGain.prepare(currentSampleRate);
     autoGainDb.store(0.0f, std::memory_order_relaxed);
-    for (size_t i = prismfx::sequencer::firstPointTargetChoice - 1; i < sequencerAnimatedNormalised.size(); ++i)
+    for (size_t i = 0; i < sequencerAnimatedNormalised.size(); ++i)
         sequencerAnimatedNormalised[i].store(-1.0f, std::memory_order_relaxed);
 
     const auto resetSmoother = [this](LinearSmoother& smoother, float value)
@@ -1217,7 +1448,7 @@ void PrismAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     resetSmoother(outputGainValue,
         juce::Decibels::decibelsToGain(load(raw.output)));
     resetSmoother(bypassValue, load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
-    bankClocks = {};
+    bankClocks = {}; midiPhrases.reset(); resetEnvelopeState();
     previousFrames = {};
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
     sequencerGateEnvelopes.reset();
@@ -1226,7 +1457,7 @@ void PrismAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void PrismAudioProcessor::releaseResources()
 {
     spectrum.resetStream();
-    resetEq();
+    resetEq(); resetEnvelopeState(); midiPhrases.reset(); bankClocks = {};
     sequencerDisplaySteps.store(0, std::memory_order_relaxed);
 }
 
@@ -1239,12 +1470,17 @@ float PrismAudioProcessor::sanitiseSample(float sample, float limit) noexcept
 
 void PrismAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    lastProcessBlockMs.store(juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    lastCallbackWasBypassed.store(true,std::memory_order_relaxed);
+    if(envWasActive) resetEnvelopeState();
+    midiPhrases.reset(); bankClocks = {}; previousFrames = {};
+    sequencerDisplaySteps.store(0,std::memory_order_relaxed);
     captureMidiCC(midi);
     autoGain.reset();
     autoGainDb.store(0.0f, std::memory_order_relaxed);
     for (auto& value : dynamicOffsets) value.store(0.0f, std::memory_order_relaxed);
     for (auto& value : timingWeights) value.store(1.0f, std::memory_order_relaxed);
-    for (size_t i = prismfx::sequencer::firstPointTargetChoice - 1; i < sequencerAnimatedNormalised.size(); ++i)
+    for (size_t i = 0; i < sequencerAnimatedNormalised.size(); ++i)
         sequencerAnimatedNormalised[i].store(-1.0f, std::memory_order_relaxed);
     prismSpectrum::Capture::Block spectrumBlock;
     // Main input/output layouts match; leave input-only sidechain channels untouched.
@@ -1260,6 +1496,8 @@ void PrismAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer,
 void PrismAudioProcessor::processBlock(
     juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    lastProcessBlockMs.store(juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    lastCallbackWasBypassed.store(false,std::memory_order_relaxed);
     captureMidiCC(midi);
     juce::ScopedNoDenormals noDenormals;
     const int sampleCount = buffer.getNumSamples();
@@ -1269,14 +1507,42 @@ void PrismAudioProcessor::processBlock(
         return;
     eqDisplayMono.store(activeChannels == 1, std::memory_order_relaxed);
     if (pendingProcessingReset.exchange(false, std::memory_order_acq_rel))
-        resetEq();
+        { resetEq(); resetEnvelopeState(); bankClocks = {}; midiPhrases.reset(); previousFrames = {}; sequencerGateEnvelopes.reset(); }
 
     using namespace prismfx::sequencer;
+    using dca::sequencerTrigger::Mode;
+    using dca::sequencerTrigger::isStep;
+    using dca::sequencerTrigger::isPlayed;
+    using dca::sequencerTrigger::usesEnvelope;
+    const bool midiInitiallyHeld = midiPhrases.held>0;
+    int midiRises=0, lastPhraseOffset=0, lastNoteOffset=-1, lastReleaseOffset=sampleCount;
+    for (const auto metadata : midi)
+    {
+        const auto message=metadata.getMessage();
+        const int offset=juce::jlimit(0,sampleCount-1,metadata.samplePosition);
+        if(message.isNoteOn())
+        {
+            lastNoteOffset=offset;
+            if(midiPhrases.noteOn(message.getChannel(),message.getNoteNumber()))
+            { ++midiRises; lastPhraseOffset=offset; lastReleaseOffset=sampleCount; }
+        }
+        else if(message.isNoteOff() || message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            const bool wasHeld=midiPhrases.held>0;
+            if(message.isNoteOff()) midiPhrases.noteOff(message.getChannel(),message.getNoteNumber());
+            else midiPhrases.allOff(message.getChannel());
+            if(wasHeld && midiPhrases.held==0) lastReleaseOffset=offset;
+        }
+    }
+    // Detector runs after current sequencer frames: consume the previous
+    // callback's complete envelope-edge summary to avoid a modulation cycle.
+    const int envRises=envTriggerEdges.rises;
+    const bool envelopeHigh=envTriggerEdges.high;
     const bool masterEnabled = load(masterSequencerEnabled) >= 0.5f;
     const int gateMode = juce::jlimit(
         0, 3, juce::roundToInt(load(raw.sequencerGateMode)));
     const bool gateEnabled = gateMode != 3;
-    struct GateClock { bool enabled = false, once = false, running = false; double phase = 0.0, increment = 0.0; int length = 32, first = 0, last = 31; Direction direction = Direction::loop; } gateClock;
+    struct GateClock { bool enabled=false, once=false, running=false, stepped=false; double phase=0.0, increment=0.0, stepBase=0.0; int length=32, first=0, last=31, from=0, until=0; Direction direction=Direction::loop; } gateClock;
     std::array<int, bankCount> displaySteps { -1, -1, -1 };
     // Snapshot all slot choices once per block, including disabled banks/targets.
     // Even if a host writes a structural choice directly, only one owner may modulate.
@@ -1291,6 +1557,7 @@ void PrismAudioProcessor::processBlock(
             if (priorFrames[static_cast<size_t>(bank)][choice].assigned && owners[choice].bank != bank)
                 priorFrames[static_cast<size_t>(bank)][choice] = {};
     std::array<ModulationFrame, bankCount> frames {};
+    std::array<bool, targets.size()+1> hardTargets {};
     for (int bank = 0; bank < bankCount; ++bank)
     {
         const auto& bankRaw = bankPointers(bank);
@@ -1300,68 +1567,52 @@ void PrismAudioProcessor::processBlock(
         const bool clockEnabled = sequenceEnabled || (bank == 0 && gateEnabled);
         if (!clockEnabled)
         {
-            clock.heldNotes = 0; clock.onceRunning = false;
+            clock.suspend();
             continue;
         }
-        const bool hostSync = load(bankRaw.sequencerHostSync) >= 0.5f;
-        const auto direction = static_cast<prismfx::sequencer::Direction>(
-            juce::jlimit(0, 5, static_cast<int>(std::lround(
-                load(bankRaw.sequencerDirection)))));
-
+        const bool hostSync=load(bankRaw.sequencerHostSync)>=0.5f;
+        auto direction=static_cast<Direction>(juce::jlimit(0,5,juce::roundToInt(load(bankRaw.sequencerDirection))));
+        auto mode=static_cast<Mode>(juce::jlimit(0,4,juce::roundToInt(load(bankRaw.sequencerDirectionMode))));
+        if(direction==Direction::played)
+        {
+            // Legacy host automation can still address the reserved old index.
+            direction=Direction::loop;
+            if(mode==Mode::normal) mode=Mode::played;
+        }
+        const bool changed=clock.select(mode,static_cast<int>(direction));
+        const bool onceMode=direction==Direction::once;
+        const bool stepMode=isStep(mode);
+        const bool playedMode=isPlayed(mode);
+        const bool envMode=usesEnvelope(mode);
         juce::Optional<juce::AudioPlayHead::PositionInfo> hostPosition;
-        if (clockEnabled && hostSync
-            && direction != prismfx::sequencer::Direction::played)
-            if (auto* playhead = getPlayHead())
-                hostPosition = playhead->getPosition();
-        double bpm = 120.0;
-        if (hostPosition.hasValue())
-            if (const auto hostBpm = hostPosition->getBpm())
-                if (std::isfinite(*hostBpm) && *hostBpm > 0.0)
-                    bpm = juce::jlimit(10.0, 1000.0, *hostBpm);
-
-        const bool onceMode = direction == prismfx::sequencer::Direction::once;
-        int onceTriggerOffset = 0;
-        bool phraseTriggered = false;
-        if (! onceMode)
-            clock.onceRunning = false;
-        if (clockEnabled && onceMode)
-        {
-            for (const auto metadata : midi)
-                if (metadata.getMessage().isNoteOn())
-                {
-                    phraseTriggered = true;
-                    onceTriggerOffset = juce::jlimit(0, sampleCount - 1, metadata.samplePosition);
-                }
-            if (phraseTriggered)
-            {
-                clock.onceRunning = true;
-            }
-        }
-        if (clockEnabled && direction == prismfx::sequencer::Direction::played)
-        {
-            for (const auto metadata : midi)
-            {
-                const auto message = metadata.getMessage();
-                if (message.isNoteOn())
-                {
-                    if (clock.heldNotes == 0)
-                        phraseTriggered = true;
-                    ++clock.heldNotes;
-                }
-                else if (message.isNoteOff())
-                    clock.heldNotes = juce::jmax(0, clock.heldNotes - 1);
-                else if (message.isAllNotesOff() || message.isAllSoundOff())
-                    clock.heldNotes = 0;
-            }
-        }
-        else
-            clock.heldNotes = 0;
+        if(hostSync)
+            if(auto* playhead=getPlayHead()) hostPosition=playhead->getPosition();
+        double bpm=120.0;
+        if(hostPosition.hasValue())
+            if(const auto hostBpm=hostPosition->getBpm())
+                if(std::isfinite(*hostBpm) && *hostBpm>0.0) bpm=juce::jlimit(10.0,1000.0,*hostBpm);
+        const bool sourceHigh=envMode?envelopeHigh:midiPhrases.held>0;
+        const int rises=envMode?envRises:midiRises;
+        const int triggerOffset=envMode?0:lastPhraseOffset;
+        const bool phraseTriggered=playedMode && (rises>0 || (changed && sourceHigh));
+        const bool normalOnceTriggered=mode==Mode::normal && onceMode && lastNoteOffset>=0;
+        if(normalOnceTriggered || phraseTriggered) clock.onceRunning=true;
+        if(!onceMode) clock.onceRunning=false;
+        const auto previousTick=clock.stepTick;
+        const double previousElapsed=clock.stepElapsed;
+        if(stepMode) clock.advanceSteps(rises);
+        const bool playedDuring=sourceHigh || (!envMode && (midiInitiallyHeld || rises>0))
+            || (envMode && rises>0);
+        const bool clockRunning=stepMode ? clock.stepTick>=0
+            : playedMode ? playedDuring && (!onceMode || clock.onceRunning)
+            : !onceMode || clock.onceRunning;
+        clock.sourceHeld=sourceHigh;
 
         std::array<float, prismfx::sequencer::stepCount> steps {};
         const bool bipolar = sequenceEnabled && load(bankRaw.sequencerBipolar) >= 0.5f;
         const bool unipolarNegative = sequenceEnabled && ! bipolar
             && load(bankRaw.sequencerUnipolarNegative) >= 0.5f;
-        const bool sequenceModulating = sequenceEnabled && (! onceMode || clock.onceRunning);
+        const bool sequenceModulating = sequenceEnabled && clockRunning;
         const auto modulatedPrevious = [this, bank, sequenceModulating, &priorFrames](int target, const std::atomic<float>* parameter)
         {
             const float base = load(parameter);
@@ -1396,26 +1647,25 @@ void PrismAudioProcessor::processBlock(
         const double beatsPerStep = prismfx::sequencer::beatsForRate(rate);
         const double phaseIncrement = bpm / (
             60.0 * beatsPerStep * currentSampleRate);
-        if (phraseTriggered)
-            clock.freePhase = onceMode ? -static_cast<double>(onceTriggerOffset) * phaseIncrement : 0.0;
-        double clockPhaseAtBlockStart = clock.freePhase;
-        double sequencePhase = clock.freePhase
-            + 0.5 * static_cast<double>(sampleCount) * phaseIncrement;
-        if (clockEnabled && hostSync
-            && direction != prismfx::sequencer::Direction::played && ! onceMode
-            && hostPosition.hasValue())
-            if (const auto ppq = hostPosition->getPpqPosition())
-                if (std::isfinite(*ppq))
-                {
-                    sequencePhase = *ppq / beatsPerStep;
-                    clockPhaseAtBlockStart = sequencePhase;
-                }
-        if (clockEnabled && (! onceMode || clock.onceRunning))
-            clock.freePhase += static_cast<double>(sampleCount) * phaseIncrement;
-        if (! onceMode && clock.freePhase > 1048576.0)
-            clock.freePhase = std::fmod(
-                clock.freePhase,
-                static_cast<double>(prismfx::sequencer::stepCount * 8));
+        if(normalOnceTriggered || phraseTriggered)
+            clock.freePhase=-static_cast<double>(normalOnceTriggered?lastNoteOffset:triggerOffset)*phaseIncrement;
+        double clockPhaseAtBlockStart=clock.freePhase;
+        double sequencePhase=clock.freePhase+0.5*static_cast<double>(sampleCount)*phaseIncrement;
+        int activeFrom=0, activeUntil=sampleCount;
+        if(playedMode)
+        {
+            if(phraseTriggered) activeFrom=triggerOffset;
+            if(!envMode && !sourceHigh) activeUntil=lastReleaseOffset;
+            if(activeUntil>activeFrom)
+                sequencePhase=clock.freePhase+0.5*static_cast<double>(activeFrom+activeUntil)*phaseIncrement;
+        }
+        if(mode==Mode::normal && hostSync && !onceMode && hostPosition.hasValue())
+            if(const auto ppq=hostPosition->getPpqPosition())
+                if(std::isfinite(*ppq)){sequencePhase=*ppq/beatsPerStep; clockPhaseAtBlockStart=sequencePhase;}
+        if(clockRunning && !stepMode)
+            clock.freePhase+=static_cast<double>(playedMode?activeUntil:sampleCount)*phaseIncrement;
+        if(!onceMode && clock.freePhase>1048576.0)
+            clock.freePhase=std::fmod(clock.freePhase,static_cast<double>(stepCount*8));
 
         const int firstStep = juce::jlimit(
             1, prismfx::sequencer::stepCount - 1,
@@ -1433,14 +1683,28 @@ void PrismAudioProcessor::processBlock(
             prismfx::sequencer::sequencerReleaseTargetChoice,
             bankRaw.sequencerRelease));
         const int onceLength = lastStep - firstStep + 1;
-        const bool onceBlockRunning = onceMode && clock.onceRunning;
-        const bool sequenceActive = sequenceEnabled && (! onceMode ||
-            (onceBlockRunning && prismfx::sequencer::oncePhaseActive(sequencePhase, onceLength)));
-        if (onceBlockRunning && clock.freePhase >= onceLength)
-            clock.onceRunning = false;
-        float canonical = onceMode ? 0.5f : 1.0f;
-        if (sequenceActive)
-            canonical = prismfx::sequencer::evaluate(steps, sequencePhase, firstStep, lastStep, direction, attack, release);
+        double stepBase=0.0;
+        if(stepMode && clock.stepTick>=0)
+        {
+            const int cycle=direction==Direction::bounce?2*(onceLength-1):direction==Direction::random?8*onceLength:onceLength;
+            clock.constrainStep(onceLength,cycle,onceMode);
+            const bool finishedOnce=onceMode && previousTick>=onceLength-1;
+            if(finishedOnce) clock.stepElapsed=previousElapsed;
+            stepBase=static_cast<double>(clock.stepTick);
+            sequencePhase=stepBase;
+            if(rises>0 && !finishedOnce) activeFrom=triggerOffset;
+            clockPhaseAtBlockStart=stepBase+clock.stepElapsed-static_cast<double>(activeFrom)*phaseIncrement;
+            clock.stepElapsed=(std::min)(0.999999,clock.stepElapsed+static_cast<double>(sampleCount-activeFrom)*phaseIncrement);
+        }
+        const bool onceBlockRunning=onceMode && clock.onceRunning;
+        const bool inRange=!onceMode || stepMode || (onceBlockRunning && oncePhaseActive(sequencePhase,onceLength));
+        const bool sequenceActive=sequenceEnabled && clockRunning && inRange && activeUntil>activeFrom;
+        if(onceBlockRunning && !stepMode && clock.freePhase>=onceLength) clock.onceRunning=false;
+        if(playedMode && !sourceHigh) clock.onceRunning=false;
+        float canonical=onceMode?0.5f:1.0f;
+        if(sequenceActive)
+            canonical=prismfx::sequencer::evaluate(steps,sequencePhase,firstStep,lastStep,direction,
+                stepMode?0.0f:attack,stepMode?0.0f:release);
         auto& frame = frames[static_cast<size_t>(bank)];
         if (sequenceActive)
             for (size_t slot = 0; slot < bankRaw.sequencerTargets.size(); ++slot)
@@ -1454,19 +1718,19 @@ void PrismAudioProcessor::processBlock(
                 float value = canonical;
                 const float phase = load(bankRaw.sequencerTargetPhase[slot]);
                 if (phase > 0.0f && phase < 1.0f)
-                    value = prismfx::sequencer::evaluate(steps, prismfx::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, attack, release);
+                    value = prismfx::sequencer::evaluate(steps, prismfx::sequencer::phaseWithTargetOffset(sequencePhase, onceLength, direction, phase), firstStep, lastStep, direction, stepMode?0.0f:attack, stepMode?0.0f:release);
                 destination = { value, load(bankRaw.sequencerTargetDepth[slot]), true, bipolar, unipolarNegative };
+                hardTargets[static_cast<size_t>(choice)] = hardStepModulation(destination, stepMode, attack, release);
             }
         // Display every bank at the final sample, like Gate, independently of
         // the block-rate modulation evaluation. Each bank retains its own clock.
-        const double displayPhase = clockPhaseAtBlockStart
-            + static_cast<double>(sampleCount - 1) * phaseIncrement;
-        displaySteps[static_cast<size_t>(bank)] = sequenceEnabled && (! onceMode || (onceBlockRunning
-            && prismfx::sequencer::oncePhaseActive(displayPhase, onceLength)))
-            ? firstStep + prismfx::sequencer::positionForPhase(displayPhase, onceLength, direction).current
-            : -1;
-        if (bank == 0)
-            gateClock = { gateEnabled, onceMode, onceBlockRunning, clockPhaseAtBlockStart, phaseIncrement, onceLength, firstStep, lastStep, direction };
+        const double displayPhase=stepMode?stepBase:clockPhaseAtBlockStart+static_cast<double>(sampleCount-1)*phaseIncrement;
+        const bool displayActive=sequenceEnabled && clockRunning && (!playedMode || sourceHigh)
+            && (!onceMode || stepMode || oncePhaseActive(displayPhase,onceLength));
+        displaySteps[static_cast<size_t>(bank)]=displayActive?firstStep+prismfx::sequencer::positionForPhase(displayPhase,onceLength,direction).current:-1;
+        if(bank==0)
+            gateClock={gateEnabled,onceMode&&!stepMode,clockRunning,stepMode,clockPhaseAtBlockStart,phaseIncrement,stepBase,
+                onceLength,firstStep,lastStep,activeFrom,activeUntil,direction};
     }
     previousFrames = frames;
     for (size_t target = 1; target <= sequencerAnimatedNormalised.size(); ++target)
@@ -1477,28 +1741,96 @@ void PrismAudioProcessor::processBlock(
     }
     const auto sequenced = [this, &frames](int target, const std::atomic<float>* parameter)
     { return applySequencerFrames(target, load(parameter), frames); };
-    mixValue.setTargetValue(juce::jlimit(
-        0.0f, 1.0f, sequenced(prismfx::sequencer::mixTargetChoice,
-            raw.mix) * 0.01f));
-    outputGainValue.setTargetValue(juce::Decibels::decibelsToGain(
-        sequenced(prismfx::sequencer::outputTargetChoice, raw.output)));
-    bypassValue.setTargetValue(load(raw.bypass) >= 0.5f ? 1.0f : 0.0f);
+    // Evaluate envelope controls AFTER the sequencer, then scan only the
+    // chosen input bus before writing any output. Never feed ENV back to
+    // sequencer or ENV controls. Effect destinations combine in that order.
+    envAmounts.fill(0.0f);
+    envTriggerEdges.beginBlock();
+    const bool envOn=sequenced(envEnabledTargetChoice,envControls[6])>=0.5f;
+    const bool external=sequenced(envExternalTargetChoice,envControls[7])>=0.5f;
+    const bool sideAvailable=getBusCount(true)>1 && getChannelCountOfBus(true,1)>0;
+    envExternalAvailable.store(sideAvailable,std::memory_order_relaxed);
+    envExternalSelected.store(external,std::memory_order_relaxed);
+    const bool envActive=envOn && (!external || sideAvailable);
+    envEffective.store(envActive,std::memory_order_relaxed);
+    const float sens=sequenced(envSensitivityTargetChoice,envControls[0]);
+    const float att=sequenced(envAttackTargetChoice,envControls[1]);
+    const float rel=sequenced(envReleaseTargetChoice,envControls[2]);
+    const float hp=sequenced(envHPTargetChoice,envControls[3]);
+    const float lp=sequenced(envLPTargetChoice,envControls[4]);
+    const float depth=sequenced(envDepthTargetChoice,envControls[5])*0.01f;
+    if (envActive)
+    {
+        if (!envWasActive || external!=envLastExternal) { envDetector.reset(); envTriggerEdges.reset(); envDetectedPeak=0; envHistoryCounter=0; }
+        if (sens != envCoefficientSettings[0]) envGain = juce::Decibels::decibelsToGain(sens);
+        if (att != envCoefficientSettings[1]) envAttackCoefficient = prismfx::envelope::timeCoefficient(att,currentSampleRate);
+        if (rel != envCoefficientSettings[2]) envReleaseCoefficient = prismfx::envelope::timeCoefficient(rel,currentSampleRate);
+        if (hp != envCoefficientSettings[3]) envHPCoefficient = onePoleCoefficient(hp,currentSampleRate);
+        if (lp != envCoefficientSettings[4]) envLPCoefficient = onePoleCoefficient(lp,currentSampleRate);
+        envCoefficientSettings = { sens, att, rel, hp, lp };
+        const bool highPass = hp > 20, lowPass = lp < 20000;
+        const auto input=getBusBuffer(buffer,true,external?1:0);
+        const auto* inL=input.getReadPointer(0);
+        const auto* inR=input.getNumChannels()>1?input.getReadPointer(1):inL;
+        const unsigned graphPeriod=static_cast<unsigned>(juce::jmax(1.0,currentSampleRate/100.0));
+        for(int sample=0;sample<sampleCount;++sample)
+        {
+            float detected=0;
+            envBlockLevel=envDetector.step(inL[sample], inR[sample], envHPCoefficient, envLPCoefficient,
+                highPass, lowPass, envGain, envAttackCoefficient, envReleaseCoefficient, detected);
+            envTriggerEdges.observe(envBlockLevel);
+            envDetectedPeak=juce::jmax(envDetectedPeak,detected);
+            if (++envHistoryCounter>=graphPeriod)
+            {
+                envHistoryCounter=0;
+                const auto write=envHistoryWrite.load(std::memory_order_relaxed);
+                envHistory[write % envHistory.size()].store(prismfx::envelope::pack(envDetectedPeak,envBlockLevel),std::memory_order_relaxed);
+                envHistoryWrite.store((write+1)%static_cast<unsigned>(envHistory.size()),std::memory_order_release);
+                envDetectedPeak=0;
+            }
+        }
+        std::array<bool,prismfx::sequencer::targets.size()+1> envOwned {};
+        for (size_t slot=0;slot<envChoices.size();++slot)
+        {
+            const int choice=juce::roundToInt(load(envChoices[slot]));
+            if (!isEnvelopeDestination(choice) || load(envEnabledSlots[slot])<0.5f) continue;
+            const auto key=static_cast<size_t>(canonicalTargetChoice(choice));
+            if (!envOwned[key]) { envOwned[key]=true; envAmounts[key]=depth*(2.0f*load(envDepths[slot])-1.0f); }
+        }
+    }
+    else
+    {
+        envBlockLevel=0;
+        envTriggerEdges.reset();
+        if (envWasActive)
+        {
+            envDetector.reset();
+            for (auto& cell:envHistory) cell.store(0,std::memory_order_relaxed);
+        }
+    }
+    envWasActive=envActive;
+    envLastExternal=external;
+
+    const auto hard = [&hardTargets](int choice) noexcept
+    { return hardTargets[static_cast<size_t>(canonicalTargetChoice(choice))]; };
+    setModulatedTarget(mixValue, juce::jlimit(
+        0.0f, 1.0f, sequenced(mixTargetChoice, raw.mix) * 0.01f), hard(mixTargetChoice));
+    setModulatedTarget(outputGainValue, juce::Decibels::decibelsToGain(
+        sequenced(outputTargetChoice, raw.output)), hard(outputTargetChoice));
+    setModulatedTarget(bypassValue, sequenced(bypassTargetChoice, raw.bypass) >= 0.5f ? 1.0f : 0.0f,
+        hard(bypassTargetChoice));
 
     const float eqAmount=sequenced(prismfx::sequencer::eqAmountTargetChoice,raw.eqAmount);
     std::array<bool, prismEq::pointCount * 3> pointTargets {};
-    std::array<bool, prismEq::killCount> killTargets {};
     std::array<bool, prismEq::pointCount> tiltTargets {}, slopeTargets {};
     std::array<bool, prismEq::pointCount*2> boundaryTargets {};
     for (const auto& frame : frames)
         for (size_t choice = prismfx::sequencer::firstPointTargetChoice; choice < frame.size(); ++choice)
         {
-            if (!frame[choice].assigned) continue;
+            if (!frame[choice].assigned && envAmounts[choice]==0.0f) continue;
             const int target=static_cast<int>(choice);
             const int index=target-prismfx::sequencer::firstPointTargetChoice;
             if (index < static_cast<int>(pointTargets.size())) pointTargets[static_cast<size_t>(index)] = true;
-            else if (target >= prismfx::sequencer::firstKillTargetChoice && target < prismfx::sequencer::firstTiltTargetChoice)
-                killTargets[static_cast<size_t>(target-prismfx::sequencer::firstKillTargetChoice)] = true;
-            else if (target == prismfx::sequencer::killTargetChoice(6)) killTargets[6] = true;
             else if (target >= prismfx::sequencer::firstTiltTargetChoice && target < prismfx::sequencer::firstTiltTargetChoice+prismEq::pointCount)
                 tiltTargets[static_cast<size_t>(target-prismfx::sequencer::firstTiltTargetChoice)] = true;
             else if (target>=prismfx::sequencer::firstKillBoundaryTargetChoice && target<prismfx::sequencer::eqAmountTargetChoice)
@@ -1510,16 +1842,7 @@ void PrismAudioProcessor::processBlock(
     bool invert = prismEq::invertBase(load(raw.killInvertEnabled) >= 0.5f,
         load(raw.killInvertToggle) >= 0.5f, isKillInvertHeld());
     constexpr int invertTarget = prismfx::sequencer::killInvertTargetChoice;
-    bool invertAssigned = false;
-    for (const auto& frame : frames)
-    {
-        const auto& sample = frame[static_cast<size_t>(invertTarget)];
-        if (!sample.assigned) continue;
-        invert = prismEq::killValue(invert, sample.canonical, sample.bipolar, sample.negative, sample.depth);
-        invertAssigned = true;
-        break;
-    }
-    sequencerAnimatedNormalised[static_cast<size_t>(invertTarget-1)].store(invertAssigned ? (invert ? 1.0f : 0.0f) : -1.0f, std::memory_order_relaxed);
+    invert = applySequencerFrames(invertTarget,invert?1.0f:0.0f,frames)>=0.5f;
     std::array<int, prismEq::killCount> killAssignments {};
     std::array<bool, prismEq::killCount> killEnabled {};
     for (int slot = 0; slot < prismEq::killCount; ++slot)
@@ -1528,16 +1851,7 @@ void PrismAudioProcessor::processBlock(
         killAssignments[s] = juce::roundToInt(load(raw.killAssignment[s]));
         const int target = prismfx::sequencer::killTargetChoice(slot);
         const bool base = load(raw.killEnabled[s]) >= 0.5f || isKillHeld(slot);
-        const bool assigned = killTargets[s];
-        killEnabled[s] = base;
-        for (const auto& frame : frames)
-        {
-            const auto& sample = frame[static_cast<size_t>(target)];
-            if (!sample.assigned) continue;
-            killEnabled[s] = prismEq::killValue(base, sample.canonical, sample.bipolar, sample.negative, sample.depth);
-            break; // only the owning bank can publish a Kill modulation sample
-        }
-        sequencerAnimatedNormalised[static_cast<size_t>(target-1)].store(assigned ? (killEnabled[s] ? 1.0f : 0.0f) : -1.0f, std::memory_order_relaxed);
+        killEnabled[s] = applySequencerFrames(target,base?1.0f:0.0f,frames)>=0.5f;
     }
     for (size_t s = 0; s < killEnabled.size(); ++s)
     {
@@ -1547,7 +1861,9 @@ void PrismAudioProcessor::processBlock(
         killEnabled[s] = prismEq::effectiveKill(killEnabled[s], invert, valid);
     }
     const auto killedPoints = prismEq::killMask(killAssignments, killEnabled);
-    std::array<bool,prismEq::pointCount> assignedKills{};
+    std::array<bool,prismEq::pointCount> assignedKills{},hardKills{};
+    bool hardMute=false;
+    for(int slot=0;slot<prismEq::killCount;++slot) {const int id=killAssignments[static_cast<size_t>(slot)];if(id>0&&id<=prismEq::pointCount) hardKills[static_cast<size_t>(id-1)]=hardKills[static_cast<size_t>(id-1)]||hard(killTargetChoice(slot))||hard(killInvertTargetChoice);}
     for (const auto id:killAssignments) if (id>0 && id<=prismEq::pointCount) assignedKills[static_cast<size_t>(id-1)]=true;
     std::array<prismEq::killBands::Bank*,prismEq::pointCount> runningKills{};
     size_t runningKillCount=0;
@@ -1586,7 +1902,7 @@ void PrismAudioProcessor::processBlock(
         const float slope=modulateSlope?sequenced(slopeTarget,point.slope):load(point.slope);
         if(!modulateSlope) sequencerAnimatedNormalised[static_cast<size_t>(slopeTarget-1)].store(-1.0f,std::memory_order_relaxed);
         const auto channel=prismEq::channelMode(juce::roundToInt(load(point.channel)));
-        const bool pointEnabled = created && load(point.bypass) < 0.5f;
+        const bool pointEnabled = created && sequenced(firstPointBypassTargetChoice+static_cast<int>(i),point.bypass)<0.5f;
         activeKill = activeKill || (pointEnabled && killedPoints[i] && !(activeChannels == 1 && channel == prismEq::ChannelMode::side));
         const bool rangeType=type==prismEq::FilterType::kill;
         const bool rangeEnabled=pointEnabled && rangeType && (!assignedKills[i] || killedPoints[i]) && !(activeChannels==1 && channel==prismEq::ChannelMode::side);
@@ -1600,22 +1916,25 @@ void PrismAudioProcessor::processBlock(
         };
         const float low=boundaryValue(0,point.killLow),high=boundaryValue(1,point.killHigh);
         const auto rangeChannel=prismEq::effectiveChannel(channel,activeChannels==1);
-        rangeBank.configure(rangeEnabled,low,high,juce::roundToInt(load(point.killSlope)),rangeChannel);
+        const bool hardPower=hard(firstPointBypassTargetChoice+static_cast<int>(i))||hardKills[i];
+        const bool hardRange=hardPower||hard(killBoundaryTargetChoice(static_cast<int>(i),0))||hard(killBoundaryTargetChoice(static_cast<int>(i),1));
+        if(rangeType&&created) hardMute=hardMute||hardRange;
+        rangeBank.configure(rangeEnabled,low,high,juce::roundToInt(load(point.killSlope)),rangeChannel,hardRange);
         if (rangeBank.running()) runningKills[runningKillCount++]=&rangeBank;
         if (rangeEnabled && rangeChannel==prismEq::ChannelMode::stereo)
             killedRanges[killedRangeCount++]=prismEq::killBands::range(currentSampleRate,low,high);
         activeKill=activeKill || rangeEnabled;
         band.configure(pointEnabled && !rangeType,
             hz, gain, q, killedPoints[i] && !rangeType, rangeType?prismEq::FilterType::bell:type, slope, channel, activeChannels == 1,
-            {load(point.dynamic)>=0.5f,load(point.threshold),prismEq::scaleGain(load(point.range),eqAmount),load(point.attack),load(point.release),load(point.external)>=0.5f,prismEq::timingMode(juce::roundToInt(load(point.timing)))},tilt);
+            {load(point.dynamic)>=0.5f,load(point.threshold),prismEq::scaleGain(load(point.range),eqAmount),load(point.attack),load(point.release),load(point.external)>=0.5f,prismEq::timingMode(juce::roundToInt(load(point.timing)))},tilt,hardPower||hard(first)||hard(first+1)||hard(first+2)||hard(tiltTarget)||hard(slopeTarget)||hard(eqAmountTargetChoice));
         externalNeeded = externalNeeded || band.usesExternalDetector();
         bandSolo.configure(i, created && (auditionMask & (1u << i)) != 0,
                            hz,q,channel,activeChannels==1,rangeType,low,high,juce::roundToInt(load(point.killSlope)),slope);
         if (band.running()) activeBands[activeBandCount++] = &band;
     }
 
-    rangeMute.configure(prismEq::killBands::coversAll(currentSampleRate,killedRanges,killedRangeCount));
-    autoGain.configure(load(raw.autoGain) >= 0.5f && load(raw.bypass) < 0.5f && activeBandCount != 0,
+    rangeMute.configure(prismEq::killBands::coversAll(currentSampleRate,killedRanges,killedRangeCount),hardMute);
+    autoGain.configure(sequenced(autoGainTargetChoice,raw.autoGain) >= 0.5f && sequenced(bypassTargetChoice,raw.bypass) < 0.5f && activeBandCount != 0,
                        activeKill || runningKillCount != 0 || bandSolo.running());
     const bool processAutoGain = autoGain.running();
 
@@ -1634,10 +1953,10 @@ void PrismAudioProcessor::processBlock(
         raw.sequencerGateLongLength));
     const bool gateProcessing = gateEnabled || !sequencerGateEnvelopes.open();
     const double gateAttack = gateProcessing ? prismfx::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(prismfx::sequencer::sequencerGateAttackTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(prismfx::sequencer::sequencerGateAttackTargetChoice,
             raw.sequencerGateAttack)), currentSampleRate) : 0.0f;
     const double gateRelease = gateProcessing ? prismfx::sequencer::gateSmoothingCoefficient(
-        juce::jlimit(1.0f, 100.0f, sequenced(prismfx::sequencer::sequencerGateReleaseTargetChoice,
+        juce::jlimit(0.0f, 100.0f, sequenced(prismfx::sequencer::sequencerGateReleaseTargetChoice,
             raw.sequencerGateRelease)), currentSampleRate) : 0.0f;
     int gateActiveStep = -1;
 
@@ -1661,14 +1980,13 @@ void PrismAudioProcessor::processBlock(
         if (gateEnabled)
         {
             gateActiveStep = -1;
-            if (gateClock.enabled && (! gateClock.once || (gateClock.running
-                && prismfx::sequencer::oncePhaseActive(gateClock.phase
-                    + static_cast<double>(sample) * gateClock.increment, gateClock.length))))
+            const double rawPhase=gateClock.phase+static_cast<double>(sample)*gateClock.increment;
+            const double gatePhase=gateClock.stepped?juce::jlimit(gateClock.stepBase,gateClock.stepBase+0.999999,rawPhase):rawPhase;
+            if(gateClock.enabled && gateClock.running && sample>=gateClock.from && sample<gateClock.until
+                && (!gateClock.once || prismfx::sequencer::oncePhaseActive(gatePhase,gateClock.length)))
             {
-                const auto position = prismfx::sequencer::positionForPhase(
-                    gateClock.phase
-                        + static_cast<double>(sample) * gateClock.increment,
-                    gateClock.last - gateClock.first + 1, gateClock.direction);
+                const auto position=prismfx::sequencer::positionForPhase(gatePhase,
+                    gateClock.last-gateClock.first+1,gateClock.direction);
                 gateActiveStep = gateClock.first + position.current;
                 gateTarget = prismfx::sequencer::gateStepTarget(
                     gateSteps[static_cast<size_t>(gateActiveStep)],
@@ -1748,6 +2066,7 @@ void PrismAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
     auto state = parameters.copyState();
     state.setProperty("schemaVersion", stateSchemaVersion, nullptr);
     state.setProperty("instanceZoom", getInstanceZoom(), nullptr);
+    state.setProperty("editorLowerPanelState",getEditorLowerPanelState(),nullptr);
     state.setProperty("graphDisplay", static_cast<int>(graphDisplay()), nullptr);
     state.setProperty("killToggleMode", isKillToggleMode(), nullptr);
     const auto settings=getSpectrumSettings();
@@ -1771,6 +2090,7 @@ void PrismAudioProcessor::setStateInformation(const void* data, int size)
     const juce::ScopedLock lock(midiStateLock);
     restoreMidiMappingsFromState(state);
     setInstanceZoom(static_cast<int>(state.getProperty("instanceZoom", getInstanceZoom())));
+    setEditorLowerPanelState(static_cast<int>(state.getProperty("editorLowerPanelState",-1)));
     const int display = static_cast<int>(state.getProperty("graphDisplay", static_cast<int>(defaultGraphDisplay)));
     graphDisplayMask.store(display >= 0
         ? (static_cast<unsigned int>(display) & allGraphDisplay) : defaultGraphDisplay, std::memory_order_relaxed);

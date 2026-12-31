@@ -81,6 +81,14 @@ inline void configure(juce::ToggleButton& button)
     button.setMouseCursor(juce::MouseCursor::PointingHandCursor);
 }
 
+// Keep the full circular halo inside its component at every GUI scale.
+inline juce::Rectangle<float> unclippedGlow(juce::Rectangle<float> led, juce::Rectangle<float> bounds)
+{
+    const float clearance = juce::jmin(juce::jmin(led.getX() - bounds.getX(), bounds.getRight() - led.getRight()),
+                                      juce::jmin(led.getY() - bounds.getY(), bounds.getBottom() - led.getBottom()));
+    return led.expanded(juce::jlimit(0.0f, 3.0f, clearance));
+}
+
 inline void draw(juce::Graphics& g, juce::ToggleButton& button,
                  bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown,
                  const std::function<juce::Colour(juce::Colour)>& resolve = {})
@@ -107,7 +115,7 @@ inline void draw(juce::Graphics& g, juce::ToggleButton& button,
     if (active && enabled)
     {
         g.setColour(activeColour.withAlpha(0.20f));
-        g.fillEllipse(ledBounds.expanded(3.0f));
+        g.fillEllipse(unclippedGlow(ledBounds, bounds));
     }
 
     // Compact filter selectors use Transform's radio treatment: a dark

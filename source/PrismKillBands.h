@@ -200,10 +200,20 @@ class RangeBank
 public:
     void prepare(double sr) noexcept { rate=sr; ramp=std::max(1,static_cast<int>(sr*.020)); reset(); }
     void reset() noexcept { paths={}; settings={}; current=0; changing=0; mix=0; target=0; remaining=0; }
-    void configure(bool wanted,float low,float high,int slope,ChannelMode mode) noexcept
+    void configure(bool wanted,float low,float high,int slope,ChannelMode mode,bool immediate=false) noexcept
     {
         const double next=wanted?1.0:0.0;
         const Settings s{low,high,slope,mode};
+        if(immediate)
+        {
+            if(!wanted) { reset(); return; }
+            if(!(s==settings[current]))
+            {
+                if(changing>0 && s==settings[1-current]) current=1-current;
+                else { paths[current]={};if constexpr(Monitor) paths[current].filter=monitorDesign(rate,low,high,slope);else paths[current].filter=design(rate,low,high,slope);settings[current]=s; }
+            }
+            mix=target=next;changing=remaining=0;return;
+        }
         if (wanted && changing==0 && !(s==settings[current]))
         {
             const auto nextDesign=[&] { if constexpr (Monitor) return monitorDesign(rate,low,high,slope); else return design(rate,low,high,slope); };
@@ -247,7 +257,7 @@ class Mute
 public:
     void prepare(double rate) noexcept { ramp=std::max(1,static_cast<int>(rate*.020));reset(); }
     void reset() noexcept { gain=target=1;remaining=0; }
-    void configure(bool mute) noexcept { const double next=mute?0:1; if (next!=target) { target=next;remaining=ramp; } }
+    void configure(bool mute,bool immediate=false) noexcept { const double next=mute?0:1; if(immediate){gain=target=next;remaining=0;} else if (next!=target) { target=next;remaining=ramp; } }
     bool running() const noexcept { return gain!=1||remaining!=0; }
     void process(float& l,float& r) noexcept { if (remaining>0) {gain+=(target-gain)/remaining;if (--remaining==0) gain=target;} l*=static_cast<float>(gain);r*=static_cast<float>(gain); }
 private:

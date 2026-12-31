@@ -1,3 +1,11 @@
+## v1.24.2 — Template v0.1.91 sequencer, envelope follower and hard steps (2026-12-31)
+
+- Port the Template v0.1.91 sequencer panel, circular Link, glow clearance, bipolar detents and smooth knob travel. Add the global ENV follower, INT/EXT detection, two traces, sensitivity/attack/release/HP/LP/depth and independent 16-target list.
+- Add Normal, Played, Step, Env Played and Env Step direction modes; preserve existing direction indices and migrate the legacy Played choice.
+- Add mirrored switch modulation in all polarities, based on the shaped sequence before per-target depth. Add draggable/animated main power, AGC and EQ-point power destinations, preserving all 145 prior target IDs. Use schema 22 and default-complete older presets.
+- Zero SQ ATT/REL and Step modes use hard modulation without generic destination ramps; Gate ATT/REL now span 0–100 ms, with true hard edges at zero. Existing manual filter transitions and Prism EQ/analyser functionality remain.
+- Preserve Prism sequence files, expanded display, artwork, global themes and instance MIDI mappings; README excluded. Standalone C++17 tests passed; Windows build and PHI usability/audio testing pending.
+
 ## v1.24.1 — Responsive Keys spectrum and middle C marker (2026-12-28)
 
 - Mark C4 below its exact piano-key centre in the existing frequency label row whenever the keyboard is visible. Preserve the graph height, keyboard highlights and all controls.

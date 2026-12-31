@@ -8,6 +8,7 @@ public:
     std::function<juce::String()> parameterIdProvider;
     bool dragHandleOnly = false;
     bool dragHandleRight = false;
+    bool fixedCaptionWidth = false;
     void setTargetAppearance(bool assigned, juce::Colour accent);
     void refreshThemeColour();
     void paint(juce::Graphics&) override;

@@ -63,13 +63,19 @@ enum class Waveform
     pulse75Double
 };
 
+// Switches and enumerated selectors may use the mirrored magnitude response.
+// Automatic detects JUCE bool/choice parameters; explicit overrides support
+// float-backed radios and rotary choices without changing any parameter IDs.
+enum class TargetResponse { automatic, continuous, mirrored };
+
 struct TargetInfo
 {
     const char* parameterId;
     const char* displayName;
+    TargetResponse response = TargetResponse::automatic;
 };
 
-inline constexpr std::array<TargetInfo, 145> targets
+inline constexpr std::array<TargetInfo, 171> targets
 {{
     { "mix", "Dry / Wet" },
     { "output", "Output" },
@@ -215,7 +221,34 @@ inline constexpr std::array<TargetInfo, 145> targets
     { "eq15Slope", "P15 Slope" },
     { "eq16Slope", "P16 Slope" },
     { "sequencerGateAttack", "Gate Att" },
-    { "sequencerGateRelease", "Gate Rel" }
+    { "sequencerGateRelease", "Gate Rel" },
+    { "bypass", "Bypass" },
+    { "envSensitivity", "ENV Sens" },
+    { "envAttack", "ENV Attack" },
+    { "envRelease", "ENV Release" },
+    { "envHP", "ENV HP" },
+    { "envLP", "ENV LP" },
+    { "envDepth", "ENV Depth" },
+    { "envEnabled", "ENV Power" },
+    { "envExternal", "ENV Source" }
+,
+    { "autoGain", "AGC" },
+    { "eq1Bypass", "P01 Bypass" },
+    { "eq2Bypass", "P02 Bypass" },
+    { "eq3Bypass", "P03 Bypass" },
+    { "eq4Bypass", "P04 Bypass" },
+    { "eq5Bypass", "P05 Bypass" },
+    { "eq6Bypass", "P06 Bypass" },
+    { "eq7Bypass", "P07 Bypass" },
+    { "eq8Bypass", "P08 Bypass" },
+    { "eq9Bypass", "P09 Bypass" },
+    { "eq10Bypass", "P10 Bypass" },
+    { "eq11Bypass", "P11 Bypass" },
+    { "eq12Bypass", "P12 Bypass" },
+    { "eq13Bypass", "P13 Bypass" },
+    { "eq14Bypass", "P14 Bypass" },
+    { "eq15Bypass", "P15 Bypass" },
+    { "eq16Bypass", "P16 Bypass" }
 }};
 
 inline constexpr int mixTargetChoice = 1;
@@ -244,6 +277,29 @@ inline constexpr int firstSlopeTargetChoice=128;
 inline constexpr int slopeTargetChoice(int point) noexcept { return firstSlopeTargetChoice+point; }
 inline constexpr int firstTiltTargetChoice = 65;
 inline constexpr int tiltTargetChoice(int point) noexcept { return firstTiltTargetChoice + point; }
+
+inline constexpr int bypassTargetChoice = 146;
+inline constexpr int envSensitivityTargetChoice = 147;
+inline constexpr int envAttackTargetChoice = 148;
+inline constexpr int envReleaseTargetChoice = 149;
+inline constexpr int envHPTargetChoice = 150;
+inline constexpr int envLPTargetChoice = 151;
+inline constexpr int envDepthTargetChoice = 152;
+inline constexpr int envEnabledTargetChoice = 153;
+inline constexpr int envExternalTargetChoice = 154;
+inline constexpr int envBank = 3; // View identity, never a clock.
+inline constexpr int autoGainTargetChoice=155, firstPointBypassTargetChoice=156;
+inline constexpr bool isEnvelopeDestination(int choice) noexcept
+{
+    return choice==mixTargetChoice || choice==outputTargetChoice
+        || (choice>=firstPointTargetChoice && choice<81)
+        || (choice>=93 && choice<=143)
+        || choice==bypassTargetChoice || (choice>=autoGainTargetChoice && choice<=171);
+}
+inline constexpr int canonicalTargetChoice(int choice) noexcept { return choice; }
+inline juce::String envTargetId(int slot) { return "envTarget" + juce::String(slot + 1); }
+inline juce::String envTargetDepthId(int slot) { return envTargetId(slot) + "_depth"; }
+inline juce::String envTargetEnabledId(int slot) { return envTargetId(slot) + "_enabled"; }
 
 inline constexpr int bankControlChoice(int baseChoice, int bank) noexcept
 {
@@ -287,8 +343,10 @@ inline GateStepMode gateStepModeFromChoice(float choice) noexcept
 // and tail. Keep both states across interrupted pulses and routing changes.
 inline double gateSmoothingCoefficient(float milliseconds, double sampleRate) noexcept
 {
-    const double seconds = 0.001 * std::clamp(static_cast<double>(milliseconds), 1.0, 100.0);
-    return -std::expm1(-1.0 / (seconds * std::max(1.0, sampleRate)));
+    // Zero is a true hard edge, not a short ramp. Avoid division by zero.
+    if (milliseconds <= 0.0f) return 1.0;
+    const double seconds = 0.001 * std::clamp(static_cast<double>(milliseconds), 0.0, 100.0);
+    return -std::expm1(-1.0 / (seconds * (std::max)(1.0, sampleRate)));
 }
 
 class GateEnvelope
@@ -302,6 +360,14 @@ public:
         const double end = static_cast<double>(target);
         if (stage == end && gain == end)
             return target;
+        // Bypass both stages on an instantaneous opening/closing edge,
+        // even when the previous pulse was interrupted mid-envelope.
+        if ((attack >= 1.0 && (end > stage || end > gain))
+            || (release >= 1.0 && (end < stage || end < gain)))
+        {
+            stage = gain = end;
+            return target;
+        }
         stage += (end - stage) * (end > stage ? attack : release);
         // Choose the second stage's time by its own direction: when the
         // target reverses, it can finish its current motion before turning.
@@ -317,7 +383,7 @@ private:
 };
 
 // Independent envelopes at the three existing insertion points. A mode change
-// releases the outgoing route to unity instead of abruptly disconnecting it.
+// returns the outgoing route to unity using GT ATT (instantaneous at 0 ms).
 class GateRouteEnvelopes
 {
 public:
@@ -369,6 +435,11 @@ using TargetLayout = dca::targetOwnership::Layout<bankCount, targetSlotCount, ta
 inline bool isTargetAssignmentId(const juce::String& id)
 {
     const auto base = baseId(id);
+    if (base.startsWith("envTarget"))
+    {
+        const auto envNumber = base.substring(9);
+        return envNumber.isNotEmpty() && envNumber.containsOnly("0123456789");
+    }
     if (!base.startsWith("seqTarget")) return false;
     const auto number = base.substring(9);
     return number.isNotEmpty() && number.containsOnly("0123456789");
@@ -423,6 +494,24 @@ struct ModulationSample
     bool assigned = false, bipolar = false, negative = false;
 };
 using ModulationFrame = std::array<ModulationSample, targets.size() + 1>;
+
+// The owning active target requests hard steps only at nonzero target depth,
+// with no sequencer attack/release, or when the Step mode holds exact steps.
+inline bool hardStepModulation(const ModulationSample& sample, bool stepMode,
+                               float attack, float release) noexcept
+{
+    return sample.assigned && sample.depth > 0.0f
+        && (stepMode || (attack <= 0.000001f && release <= 0.000001f));
+}
+
+// Keep the normal automation ramp for every other destination. Use this on
+// generic parameter ramps, not product-specific engine/transport transitions.
+template <typename Smoother, typename Value>
+inline void setModulatedTarget(Smoother& smoother, Value value, bool immediate) noexcept
+{
+    if (immediate) smoother.setCurrentAndTargetValue(value);
+    else smoother.setTargetValue(value);
+}
 inline float modulatedNormalised(float base, const ModulationSample& sample) noexcept
 {
     const float canonical = applyTargetDepth(sample.canonical, sample.bipolar, sample.depth);
@@ -431,16 +520,47 @@ inline float modulatedNormalised(float base, const ModulationSample& sample) noe
     const float amount = juce::jlimit(0.0f, 1.0f, 2.0f * canonical - 1.0f);
     return sample.negative ? base - amount * base : base + amount * (1.0f - base);
 }
+// Both unipolar polarities store magnitude in canonical [0.5, 1].
+// Bipolar stores signed values in [0, 1]. Select a discrete state from
+// the shaped step FIRST, then apply the individual target depth to that
+// state, never to the raw step magnitude before its threshold.
+inline float mirroredSelectorNormalised(float base, const ModulationSample& sample,
+                                        int choiceCount) noexcept
+{
+    if (choiceCount < 2) return base;
+    const float signedValue=2.0f*juce::jlimit(0.0f,1.0f,sample.canonical)-1.0f;
+    const float magnitude=sample.bipolar?std::abs(signedValue):juce::jlimit(0.0f,1.0f,signedValue);
+    const float depth=juce::jlimit(0.0f,1.0f,sample.depth);
+    if (depth <= 0.0f) return base;
+    // A binary switch has no partial state. Below half depth retain the
+    // saved state; at half depth or greater use the visible +/-50% crossing.
+    if (choiceCount == 2)
+        return depth >= 0.5f ? (magnitude >= 0.5f ? 1.0f : 0.0f) : base;
+    const float intervals=static_cast<float>(choiceCount-1);
+    const float selected=std::round(magnitude*intervals)/intervals;
+    // For a radio group, depth limits movement from its saved choice toward
+    // the already selected option; snap the result to a legal choice.
+    return std::round((base+(selected-base)*depth)*intervals)/intervals;
+}
 inline float combineModulation(float base, const std::array<ModulationFrame, bankCount>& frames,
-                               int target) noexcept
+                               int target, int selectorChoiceCount = 0) noexcept
 {
     for (const auto& frame : frames)
     {
         const auto& sample = frame[static_cast<size_t>(target)];
         if (sample.assigned)
-            return juce::jlimit(0.0f, 1.0f, modulatedNormalised(base, sample));
+            return juce::jlimit(0.0f, 1.0f, selectorChoiceCount > 0
+                ? mirroredSelectorNormalised(base, sample, selectorChoiceCount) : modulatedNormalised(base, sample));
     }
     return juce::jlimit(0.0f, 1.0f, base);
+}
+// The visible Power LED is the opposite of the stored Bypass parameter.
+// Evaluate the shared switch threshold in Power space, then return Bypass
+// space to the existing audio crossfade and animation code.
+inline float combineBypassAsPower(float baseBypass,
+    const std::array<ModulationFrame, bankCount>& frames) noexcept
+{
+    return 1.0f - combineModulation(1.0f - baseBypass, frames, bypassTargetChoice, 2);
 }
 inline double beatsForRate(int rateIndex) noexcept
 {

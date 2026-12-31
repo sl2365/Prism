@@ -23,6 +23,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
     void mouseEnter(const juce::MouseEvent&) override;
     bool keyPressed(const juce::KeyPress&) override;
 
@@ -190,6 +191,9 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sequencerPowerAttachment;
     std::array<std::unique_ptr<SequencerPanel>, prismfx::sequencer::bankCount> sequencerPanels;
     SequencerPanel* sequencerPanel = nullptr;
+    int selectedSequencerBank=0;
+    bool envelopeViewSelected=false;
+    void storeLowerPanelState();
     std::unique_ptr<MidiLearnOverlay> midiLearnOverlay;
     void setMidiLearnOpen(bool);
     std::unique_ptr<FolderTreeItem> presetFolderRoot;

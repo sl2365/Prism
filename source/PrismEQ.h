@@ -9,12 +9,6 @@ namespace prismEq
 {
 constexpr int pointCount = 16, killCount = 7;
 // Assignment values are 0 (unassigned), or 1..16 (point identity).
-inline bool killValue(bool base, float canonical, bool bipolar, bool negative, float depth) noexcept
-{
-    const float movement = (2.0f * std::clamp(canonical, 0.0f, 1.0f) - 1.0f) * std::clamp(depth, 0.0f, 1.0f);
-    if (bipolar) return movement >= 0.5f ? true : movement <= -0.5f ? false : base;
-    return movement >= 0.5f ? !negative : base;
-}
 inline constexpr bool invertBase(bool latched, bool toggle, bool held) noexcept
 {
     return latched || (!toggle && held);
@@ -532,7 +526,7 @@ class Section
 public:
     void prepare(double rate) noexcept { rampLength = std::max(1, static_cast<int>(rate * 0.020)); reset(); }
     void reset() noexcept { *this = Section(rampLength); }
-    void configure(bool wanted, const Coefficients& next) noexcept
+    void configure(bool wanted, const Coefficients& next,bool immediate=false) noexcept
     {
         if (!wanted && blend == 0.0 && blendTarget == 0.0) return;
         if (wanted)
@@ -548,7 +542,8 @@ public:
             }
         }
         const double nextBlend = wanted ? 1.0 : 0.0;
-        if (nextBlend != blendTarget) { blendTarget = nextBlend; blendRemaining = rampLength; }
+        if (immediate) { if(wanted){current=target=next;remaining=0;} blend=blendTarget=nextBlend;blendRemaining=0; if(!wanted) states={}; }
+        else if (nextBlend != blendTarget) { blendTarget = nextBlend; blendRemaining = rampLength; }
     }
     bool running() const noexcept { return blend != 0.0 || blendRemaining != 0; }
     void process(float& left, float& right) noexcept
@@ -606,7 +601,7 @@ class ModernSection
 public:
     void prepare(double rate) noexcept { rampLength=std::max(1,static_cast<int>(rate*.020)); reset(); }
     void reset() noexcept { *this=ModernSection(rampLength); }
-    void configure(bool wanted,const Coefficients& next) noexcept
+    void configure(bool wanted,const Coefficients& next,bool immediate=false) noexcept
     {
         if (!wanted && blend==0.0 && blendTarget==0.0) return;
         if (wanted)
@@ -622,7 +617,8 @@ public:
             }
         }
         const double nextBlend=wanted?1.0:0.0;
-        if (nextBlend!=blendTarget) { blendTarget=nextBlend; blendRemaining=rampLength; }
+        if(immediate) { if(wanted){targetCoefficients=next;current=target=SvfParameters::from(next);remaining=0;update();} blend=blendTarget=nextBlend;blendRemaining=0;if(!wanted)states={}; }
+        else if (nextBlend!=blendTarget) { blendTarget=nextBlend; blendRemaining=rampLength; }
     }
     bool running() const noexcept { return blend!=0.0 || blendRemaining!=0; }
     void process(float& left,float& right) noexcept
@@ -667,7 +663,7 @@ public:
         legacy.reset();for(int i=0;i<activeCount;++i)sections[i].reset();
         activeCount=0;mode=modeTarget=0.0;modeRemaining=0;
     }
-    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count,bool modern) noexcept
+    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count,bool modern,bool immediate=false) noexcept
     {
         const double nextMode=modern?1.0:0.0;
         if(wanted)
@@ -675,11 +671,12 @@ public:
             if(!legacy.running()&&activeCount==0){mode=modeTarget=nextMode;modeRemaining=0;}
             else if(nextMode!=modeTarget){modeTarget=nextMode;modeRemaining=rampLength;}
         }
-        legacy.configure(wanted&&!modern,coeff[0]);
+        if(immediate){mode=modeTarget=nextMode;modeRemaining=0;}
+        legacy.configure(wanted&&!modern,coeff[0],immediate);
         const int previousCount=activeCount;activeCount=0;
         for(int i=0;i<std::max(previousCount,wanted&&modern?count:0);++i)
         {
-            sections[i].configure(wanted&&modern&&i<count,coeff[i]);
+            sections[i].configure(wanted&&modern&&i<count,coeff[i],immediate);
             if(sections[i].running())activeCount=i+1;
         }
     }
@@ -734,8 +731,14 @@ public:
     void prepare(double rate) noexcept {ramp=std::max(1,static_cast<int>(rate*.020));reset();}
     void reset() noexcept {paths={};current=changing=remaining=0;mix=target=0;}
     bool running() const noexcept {return mix!=0.0||remaining!=0;}
-    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count) noexcept
+    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count,bool immediate=false) noexcept
     {
+        if(immediate)
+        {
+            if(wanted){if(!paths[current].matches(coeff,count)) { if(changing>0 && paths[1-current].matches(coeff,count)) current=1-current; else paths[current].set(coeff,count); } mix=target=1;changing=remaining=0;}
+            else reset();
+            return;
+        }
         if(wanted&&changing==0&&!paths[current].matches(coeff,count))
         {
             if(!running())paths[current].set(coeff,count);
@@ -769,17 +772,18 @@ public:
     void prepare(double rate) noexcept {ramp=std::max(1,static_cast<int>(rate*.020));classic.prepare(rate);fixed.prepare(rate);reset();}
     void reset() noexcept {classic.reset();if(fixed.running())fixed.reset();mix=target=0;remaining=0;}
     bool running() const noexcept {return classic.running()||fixed.running();}
-    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count,bool modern,bool useClassic) noexcept
+    void configure(bool wanted,const std::array<Coefficients,maxSections>& coeff,int count,bool modern,bool useClassic,bool immediate=false) noexcept
     {
         if(wanted)
         {
             const double next=useClassic?0.0:1.0;
             if(!running()){mix=target=next;remaining=0;}
             else if(next!=target){target=next;remaining=ramp;}
-            if(useClassic){classic.configure(true,coeff,count,modern);if(mix==0.0&&remaining==0&&fixed.running())fixed.reset();}
-            else{fixed.configure(true,coeff,count);if(mix==1.0&&remaining==0&&classic.running())classic.reset();}
+            if(immediate){mix=target=next;remaining=0;}
+            if(useClassic){classic.configure(true,coeff,count,modern,immediate);if(mix==0.0&&remaining==0&&fixed.running())fixed.reset();}
+            else{fixed.configure(true,coeff,count,immediate);if(mix==1.0&&remaining==0&&classic.running())classic.reset();}
         }
-        else {classic.configure(false,coeff,0,false);fixed.configure(false,coeff,0);}
+        else {classic.configure(false,coeff,0,false,immediate);fixed.configure(false,coeff,0,immediate);}
     }
     void process(float& left,float& right) noexcept
     {
@@ -801,7 +805,7 @@ public:
     void prepare(double rate) noexcept {sampleRate=std::max(1.0,rate);path.prepare(sampleRate);reset();}
     void reset() noexcept {path.reset();valid=false;}
     void configure(bool enabled,float hz,float gain,float q,bool kill=false,
-                   FilterType type=FilterType::bell,float slope=defaultSlope,float tilt=100.0f) noexcept
+                   FilterType type=FilterType::bell,float slope=defaultSlope,float tilt=100.0f,bool immediate=false) noexcept
     {
         const bool wanted=enabled&&(kill||!usesGain(type)||std::abs(gain)>=0.0001f);
         if(wanted&&(!valid||hz!=lastHz||gain!=lastGain||q!=lastQ||kill!=lastKill||type!=lastType||slope!=lastSlope||(type==FilterType::tilt&&!kill&&tilt!=lastTilt)))
@@ -809,7 +813,7 @@ public:
             cached=design(sampleRate,hz,gain,q,kill,type,slope,tilt);
             valid=true;lastHz=hz;lastGain=gain;lastQ=q;lastKill=kill;lastType=type;lastSlope=slope;lastTilt=tilt;
         }
-        path.configure(wanted,cached.sections,cached.count,type!=FilterType::bell||cached.count!=1,cached.classic);
+        path.configure(wanted,cached.sections,cached.count,type!=FilterType::bell||cached.count!=1,cached.classic,immediate);
     }
     bool running() const noexcept {return path.running();}
     void process(float& left,float& right) noexcept {path.process(left,right);}
@@ -838,7 +842,7 @@ public:
         lrUsed=msUsed=false;
     }
     void configure(bool enabled,float hz,float gain,float q,bool kill,
-                   FilterType type,float slope,ChannelMode mode,bool mono=false,float tilt=100.0f) noexcept
+                   FilterType type,float slope,ChannelMode mode,bool mono=false,float tilt=100.0f,bool immediate=false) noexcept
     {
         if (mono && mode==ChannelMode::side) enabled=false;
         mode=effectiveChannel(mode,mono);
@@ -855,9 +859,9 @@ public:
         else if (next!=target) { target=next; remaining=rampLength; }
         const bool needLr=weights[0]!=0 || weights[1]!=0 || target[0]!=0 || target[1]!=0;
         const bool needMs=weights[2]!=0 || weights[3]!=0 || target[2]!=0 || target[3]!=0;
-        if (needLr) lr.configure(enabled,hz,gain,q,kill,type,slope,tilt);
+        if (needLr) lr.configure(enabled,hz,gain,q,kill,type,slope,tilt,immediate);
         else if (lrUsed) lr.reset();
-        if (needMs) ms.configure(enabled,hz,gain,q,kill,type,slope,tilt);
+        if (needMs) ms.configure(enabled,hz,gain,q,kill,type,slope,tilt,immediate);
         else if (msUsed) ms.reset();
         lrUsed=needLr; msUsed=needMs;
     }

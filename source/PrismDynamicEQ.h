@@ -18,7 +18,7 @@ public:
     void prepare(double rate) noexcept { sampleRate=std::max(1.0,rate); band.prepare(sampleRate); timingWeight.prepare(sampleRate); reset(); }
     void reset() noexcept { band.reset(); timingWeight.reset(); clearDetector(); dynamic=false; }
     void configure(bool enabled,float hz,float gain,float q,bool kill,FilterType type,float slope,ChannelMode mode,bool mono,
-                   DynamicSettings settings,float tilt=100.0f) noexcept
+                   DynamicSettings settings,float tilt=100.0f,bool immediate=false) noexcept
     {
         const bool wanted=enabled && !kill && usesGain(type) && settings.enabled && settings.range!=0 && !(mono && mode==ChannelMode::side);
         if (wanted!=dynamic || (wanted && (mode!=channel || mono!=isMono || settings.external!=externalDetector))) clearDetector();
@@ -44,7 +44,7 @@ public:
         else offset=0;
         const bool timingEnabled=enabled && !kill && !(mono && mode==ChannelMode::side);
         timingWeight.configure(timingEnabled?settings.timing:TimingMode::all,hz,q,mode,mono,!band.running());
-        band.configure(enabled,hz,std::clamp(gain+offset,minGain,maxGain),q,kill,type,slope,mode,mono,orientation);
+        band.configure(enabled,hz,std::clamp(gain+offset,minGain,maxGain),q,kill,type,slope,mode,mono,orientation,immediate);
     }
     bool running() const noexcept { return dynamic || band.running(); }
     float gainOffset() const noexcept { return std::clamp(base+offset,minGain,maxGain)-base; }
